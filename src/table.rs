@@ -35,6 +35,13 @@ static mut MOONCAKE_AM: pg_sys::TableAmRoutine = pg_sys::TableAmRoutine {
     tuple_delete: Some(mooncake_tuple_delete),
     tuple_update: Some(mooncake_tuple_update),
     tuple_lock: Some(mooncake_tuple_lock),
+    // Some IvorySQL releases extend TableAmRoutine with an extra Oracle
+    // row-lock callback. The field only exists in those releases' headers
+    // (probed by build.rs); None keeps the struct literal exhaustive there.
+    // Mirror tables never serve tuple locks (tuple_lock above is
+    // unimplemented!() too), so leaving the extended hook empty is fine.
+    #[cfg(pg_has_tuple_lock_ext)]
+    tuple_lock_ext: None,
     finish_bulk_insert: Some(mooncake_finish_bulk_insert),
     #[cfg(any(feature = "pg14", feature = "pg15"))]
     relation_set_new_filenode: Some(mooncake_relation_set_new_filenode),
