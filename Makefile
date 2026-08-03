@@ -24,7 +24,7 @@ else
 CARGO := cargo
 endif
 
-.PHONY: help clean ivy_duckdb_mooncake format install package ivy_duckdb run test offline-bundle install-duckdb-extensions
+.PHONY: help clean ivy_duckdb_mooncake format install package ivy_duckdb run test test-ivorysql offline-bundle install-duckdb-extensions
 
 help:
 	@echo "Usage: make <COMMAND> [OPTIONS]"
@@ -36,6 +36,7 @@ help:
 	@echo "  package       Build an installation package for release"
 	@echo "  format        Format the codebase"
 	@echo "  test          Run all tests"
+	@echo "  test-ivorysql Oracle 类型 x pg_duckdb 回归（需已运行的 Oracle 模式 IvorySQL）"
 	@echo "  offline-bundle  Produce a self-contained tarball for air-gapped build (run online)"
 	@echo "  clean         Remove build artifacts"
 	@echo ""
@@ -86,6 +87,14 @@ run: ivy_duckdb
 
 test:
 	@$(CARGO) pgrx regress $(PG_VERSION) --resetdb $(PG_FEATURES)
+
+# Oracle 类型 x pg_duckdb 执行路径回归。跑在**已运行的** IvorySQL 实例上
+# （Oracle 模式 initdb，shared_preload_libraries 含 liboracle_parser,ivorysql_ora,pg_duckdb）。
+# pg_regress 的 --temp-instance 起出来的簇是 native PG 模式，用不了，所以要
+# 用 PGHOST/PGPORT 指向真实实例：
+#   PGHOST=127.0.0.1 PGPORT=1521 make test-ivorysql
+test-ivorysql:
+	@$(MAKE) -C ivy_duckdb check-regression-ivorysql
 
 # Run on a CONNECTED machine. Gathers submodules + vendored crates + the httpfs
 # extension source into dist/ivy_mooncake-offline-*.tar.gz for air-gapped build.
