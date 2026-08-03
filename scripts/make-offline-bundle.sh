@@ -196,11 +196,22 @@ mkdir -p "$OUT_DIR"
 TAR="$OUT_DIR/ivy_mooncake-offline-${DESCRIBE}.tar"
 XFORM='s,^\./,ivy_mooncake/,'
 log "archiving working tree ..."
+# Compiled output of the packaging machine must not travel: tar preserves
+# mtimes, so a stale .o newer than its source makes the air-gapped build skip
+# the compile and feed foreign objects to the linker. On a different
+# architecture that fails outright ("incompatible target"); on the same one it
+# silently ships whatever was lying around. vendor/ is exempt because the
+# prebuilt archives some crates carry are part of the crate source.
 tar cf "$TAR" \
 	--exclude='*/.git' --exclude='./.git' \
 	--exclude='./dist' \
 	--exclude='./target' \
 	--exclude='./ivy_duckdb/third_party/duckdb/build' \
+	--exclude='./ivy_duckdb/.deps' \
+	--exclude='./ivy_duckdb/*.so' \
+	--exclude='./ivy_duckdb/src/*.o' \
+	--exclude='./ivy_duckdb/src/*/*.o' \
+	--exclude='./ivy_duckdb_mooncake/build' \
 	--transform="$XFORM" \
 	-C "$REPO_ROOT" .
 log "appending .git marker stubs ..."
