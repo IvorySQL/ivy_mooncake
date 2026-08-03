@@ -4215,6 +4215,7 @@ name = "pg_mooncake"
 version = "0.2.0"
 dependencies = [
  "bincode",
+ "libc",
  "moonlink_rpc",
  "moonlink_service",
  "native-tls",
@@ -4223,6 +4224,7 @@ dependencies = [
  "postgres-native-tls",
  "regex",
  "serde_json",
+ "signal-hook-registry",
  "tokio",
 ]
 

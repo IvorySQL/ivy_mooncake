@@ -35,6 +35,10 @@ postgres-native-tls = { git = "https://github.com/Mooncake-Labs/rust-postgres.gi
 regex = "1"
 serde_json = "1"
 tokio = "1.48"
+# SIGTERM watchdog in bgworker.rs. Same registry tokio's signal driver uses,
+# so the watchdog and moonlink_service's graceful path both see the signal.
+signal-hook-registry = "1"
+libc = "0.2"
 
 [profile.release]
 codegen-units = 1
