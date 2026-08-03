@@ -30,19 +30,35 @@ pub(crate) fn init() {
         .load();
 }
 
-/// Guarantee the worker exits after SIGTERM even if the tokio runtime cannot
-/// drain: moonlink's graceful path only aborts its API servers, so any task
-/// stuck in a non-cancellable blocking call (e.g. a wedged replication or
-/// flush task) previously hung runtime drop forever. The postmaster's fast
-/// shutdown then timed out and left an orphan worker attached to shared
-/// memory, blocking the next start. The watchdog observes SIGTERM through
-/// signal-hook-registry (the same registry tokio's signal stream uses, so
-/// both see the signal) and force-exits after a grace period. Exiting is
-/// safe here: the worker holds no Postgres state that outlives it, and the
-/// kernel reclaims everything a wedged task might hold.
-fn spawn_sigterm_watchdog() {
+/// Guarantee the worker exits when the postmaster wants it gone, even if the
+/// tokio runtime cannot drain: moonlink's graceful path only aborts its API
+/// servers, so any task stuck in a non-cancellable blocking call (e.g. a wedged
+/// replication or flush task) previously hung runtime drop forever. The
+/// postmaster's fast shutdown then timed out and left an orphan worker attached
+/// to shared memory, blocking the next start with "pre-existing shared memory
+/// block is still in use".
+///
+/// Three ways out, all handled here:
+///   - SIGTERM (fast/immediate shutdown of a backend): grace period, then exit.
+///   - SIGQUIT (immediate shutdown): exit right away, no grace.
+///   - postmaster death without any signal (kill -9): no signal is ever
+///     delivered, so watch for our parent changing. Regular Postgres children
+///     notice this through the postmaster-death pipe they wait on; this worker
+///     never reaches such a wait, which is exactly how it used to survive as an
+///     orphan.
+///
+/// The signal handlers only store into an atomic, which is async-signal-safe,
+/// and they go through signal-hook-registry so moonlink's own tokio signal
+/// stream still sees the same signals. Exiting is safe: the worker holds no
+/// Postgres state that outlives it, and the kernel reclaims whatever a wedged
+/// task was holding.
+fn spawn_shutdown_watchdog() {
     let term = Arc::new(AtomicBool::new(false));
     let quit = Arc::new(AtomicBool::new(false));
+    // Captured before the thread starts, while the postmaster is still our
+    // parent. Comparing against this later detects postmaster death regardless
+    // of which process adopts us (init, or a container subreaper).
+    let postmaster_pid = unsafe { libc::getppid() };
     // Safety: the handlers only perform an atomic store, which is
     // async-signal-safe.
     let term_flag = term.clone();
@@ -70,6 +86,13 @@ fn spawn_sigterm_watchdog() {
             if term.load(Ordering::SeqCst) {
                 break;
             }
+            if unsafe { libc::getppid() } != postmaster_pid {
+                eprintln!(
+                    "moonlink bgworker: postmaster (pid {postmaster_pid}) is gone; exiting so the \
+                     next startup is not blocked by our shared memory attachment"
+                );
+                std::process::exit(2);
+            }
             std::thread::sleep(Duration::from_millis(200));
         }
         let deadline = std::time::Instant::now() + SHUTDOWN_GRACE;
@@ -94,7 +117,7 @@ fn spawn_sigterm_watchdog() {
 extern "C-unwind" fn moonlink_main(_arg: pg_sys::Datum) {
     std::env::set_var("RUST_BACKTRACE", "1");
     BackgroundWorker::attach_signal_handlers(SignalWakeFlags::SIGTERM);
-    spawn_sigterm_watchdog();
+    spawn_shutdown_watchdog();
     start();
 }
 
