@@ -1,5 +1,6 @@
 #[cfg(feature = "bgworker")]
 mod bgworker;
+mod drop_tracking;
 mod duckdb_mooncake;
 mod functions;
 #[cfg(feature = "bgworker")]
@@ -21,4 +22,5 @@ extern "C-unwind" fn _PG_init() {
         bgworker::init();
     }
     table::init();
+    drop_tracking::init();
 }
