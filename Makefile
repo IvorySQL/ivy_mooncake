@@ -1,5 +1,15 @@
 PG_VERSION ?= pg18
-export PG_CONFIG := $(shell cargo pgrx info pg-config $(PG_VERSION))
+# The PostgreSQL to build for. A PG_CONFIG from the command line or the environment wins; otherwise it is the one
+# `cargo pgrx init` registered for PG_VERSION, looked up once here. Targets that need it check it (check-pg-config), so
+# targets that don't, such as duckdb_mooncake, work without cargo-pgrx.
+ifndef PG_CONFIG
+PG_CONFIG := $(shell cargo pgrx info pg-config $(PG_VERSION) 2>/dev/null)
+endif
+# A relative path would break in pg_duckdb's make, which runs in another directory; a bare name is looked up on PATH.
+ifneq (,$(findstring /,$(PG_CONFIG)))
+override PG_CONFIG := $(abspath $(PG_CONFIG))
+endif
+export PG_CONFIG
 # Select the pgrx pg feature from PG_VERSION instead of relying on the
 # Cargo default. Keeps the build target and PG_CONFIG in sync.
 PG_FEATURES := --no-default-features --features $(PG_VERSION),bgworker
@@ -24,7 +34,7 @@ else
 CARGO := cargo
 endif
 
-.PHONY: help clean ivy_duckdb_mooncake format install package ivy_duckdb run test test-ivorysql offline-bundle install-duckdb-extensions
+.PHONY: help check-pg-config check-rust-postgres clean ivy_duckdb_mooncake format install package ivy_duckdb run test test-ivorysql offline-bundle install-duckdb-extensions
 
 help:
 	@echo "Usage: make <COMMAND> [OPTIONS]"
@@ -41,8 +51,33 @@ help:
 	@echo "  clean         Remove build artifacts"
 	@echo ""
 	@echo "Options:"
-	@echo "  PG_VERSION    pg14, pg15, pg16, pg17, or pg18 (default); selects pgrx feature + pg_config"
+	@echo "  PG_VERSION    pg14, pg15, pg16, pg17, or pg18 (default)"
 	@echo "  OFFLINE=1     Build Rust crates from vendor/ with no network (see .cargo/config.offline.toml)"
+	@echo "  PG_CONFIG     pg_config of the PostgreSQL to build for (default: the one cargo pgrx init"
+	@echo "                registered for PG_VERSION); must be the same major as PG_VERSION"
+
+check-pg-config:
+	@if [ -z "$(PG_CONFIG)" ]; then \
+		echo "PG_CONFIG is empty: run cargo pgrx init --$(PG_VERSION) <path to pg_config>, or pass PG_CONFIG=<path to pg_config>" >&2; \
+		exit 1; \
+	fi
+	@includedir=$$("$(PG_CONFIG)" --includedir-server 2>/dev/null); \
+	major=$$(sed -n 's/^#define PG_MAJORVERSION "\([0-9][0-9]*\)".*/\1/p' "$$includedir/pg_config.h" 2>/dev/null); \
+	if [ -z "$$major" ]; then echo "PG_CONFIG=$(PG_CONFIG) is not a working pg_config" >&2; exit 1; fi; \
+	if [ "pg$$major" != "$(PG_VERSION)" ]; then \
+		echo "PG_CONFIG=$(PG_CONFIG) is PostgreSQL $$major, but PG_VERSION=$(PG_VERSION); pass PG_VERSION=pg$$major" >&2; \
+		exit 1; \
+	fi
+
+# pg_mooncake must pin rust-postgres to the revision moonlink uses, or Cargo builds a second copy of it.
+check-rust-postgres:
+	@ours=$$(sed -n 's/.*rust-postgres\.git", rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml | sort -u); \
+	theirs=$$(grep -i 'rust-postgres' ivy_moonlink/Cargo.toml | sed -n 's/.*rev = "\([0-9a-f]*\)".*/\1/p' | sort -u); \
+	if [ -z "$$ours" ] || [ -z "$$theirs" ] || [ "$$(echo "$$ours" | wc -l)" != 1 ] || [ "$$ours" != "$$theirs" ]; then \
+		echo "rust-postgres revisions differ: Cargo.toml has [$$ours], ivy_moonlink/Cargo.toml has [$$theirs]" >&2; \
+		exit 1; \
+	fi; \
+	echo "rust-postgres pinned to $$ours, as in moonlink"
 
 clean:
 	@cargo clean
@@ -56,8 +91,8 @@ format:
 	@cargo fmt
 	@cargo clippy
 
-install:
-	@$(CARGO) pgrx install --release -c $(PG_CONFIG) $(PG_FEATURES)
+install: check-pg-config
+	@$(CARGO) pgrx install --release --pg-config "$(PG_CONFIG)" $(PG_FEATURES)
 ifdef OFFLINE
 	@$(MAKE) install-duckdb-extensions
 endif
@@ -78,16 +113,16 @@ install-duckdb-extensions:
 	echo "duckdb extensions installed to $$dest"; \
 	echo "add to postgresql.conf:  duckdb.extension_directory = '$$dest'"
 
-package:
-	@$(CARGO) pgrx package -c $(PG_CONFIG) $(PG_FEATURES)
+package: check-pg-config
+	@$(CARGO) pgrx package --pg-config "$(PG_CONFIG)" $(PG_FEATURES)
 
-ivy_duckdb:
-	@$(MAKE) -C ivy_duckdb install -j$(shell nproc)
+ivy_duckdb: check-pg-config
+	@$(MAKE) -C ivy_duckdb install -j$(shell nproc) PG_CONFIG="$(PG_CONFIG)"
 
 run: ivy_duckdb
 	@$(CARGO) pgrx run $(PG_VERSION) $(PG_FEATURES)
 
-test:
+test: check-pg-config
 	@rm -f tests/pg_regress/regression.diffs
 	@$(CARGO) pgrx regress $(PG_VERSION) --resetdb $(PG_FEATURES)
 	@if [ -e tests/pg_regress/regression.diffs ]; then \

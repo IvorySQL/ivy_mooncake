@@ -46,7 +46,14 @@ make ivy_duckdb                             # Skip if ivy_duckdb is already inst
 make install PG_VERSION=pg18
 ```
 
-Finally, add `pg_mooncake` to `shared_preload_libraries` in your `postgresql.conf` file and enable logical replication:
+`make install` and `make ivy_duckdb` install into the Postgres you passed to `cargo pgrx init` for that version. To
+install into another one, pass its `pg_config`: `make install PG_VERSION=pg18 PG_CONFIG=/path/to/pg_config` (the major
+version must match `PG_VERSION`). If that Postgres is owned by root, install pg_mooncake with
+`cargo pgrx install --release --sudo --pg-config /path/to/pg_config` in place of `make install`, and install pg_duckdb
+with root privileges as described in [its build instructions][pgduckdb-link].
+
+**Configure Postgres.** Add pg_mooncake to `shared_preload_libraries` in your `postgresql.conf` file and enable logical
+replication, then restart Postgres:
 ```ini
 duckdb.allow_community_extensions = true
 shared_preload_libraries = 'pg_duckdb,pg_mooncake'
