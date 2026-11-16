@@ -1,7 +1,9 @@
 [package]
 name = "pg_mooncake"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
+# Keep in sync with rust-toolchain.toml; .cargo/config.toml makes Cargo resolve dependencies that build with it.
+rust-version = "1.88"
 
 [lib]
 crate-type = ["cdylib", "lib"]
@@ -24,7 +26,7 @@ bincode = "2"
 moonlink_rpc.path = "ivy_moonlink/src/moonlink_rpc"
 moonlink_service = { path = "ivy_moonlink/src/moonlink_service", optional = true }
 native-tls = "0.2"
-pgrx = "0.16.1"
+pgrx = "=0.16.1"
 # Pin to the same rev as ivy_moonlink/Cargo.toml so both workspaces resolve to
 # one git source. Without the rev the source string differs ("...git" vs
 # "...git?rev=..."), which makes `cargo vendor --sync` see two copies of the
@@ -35,9 +37,6 @@ postgres-native-tls = { git = "https://github.com/Mooncake-Labs/rust-postgres.gi
 regex = "1"
 serde_json = "1"
 tokio = "1.48"
-# SIGTERM watchdog in bgworker.rs. Same registry tokio's signal driver uses,
-# so the watchdog and moonlink_service's graceful path both see the signal.
-signal-hook-registry = "1"
 libc = "0.2"
 
 [profile.release]

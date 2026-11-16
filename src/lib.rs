@@ -5,6 +5,7 @@ mod duckdb_mooncake;
 mod functions;
 #[cfg(feature = "bgworker")]
 mod guc;
+mod mirror_writes;
 mod table;
 mod utils;
 
@@ -23,4 +24,5 @@ extern "C-unwind" fn _PG_init() {
     }
     table::init();
     drop_tracking::init();
+    mirror_writes::init();
 }

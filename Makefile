@@ -47,8 +47,10 @@ help:
 clean:
 	@cargo clean
 
+DUCKDB_VERSION := $(shell sed -n 's/^DUCKDB_VERSION = //p' ivy_duckdb/Makefile 2>/dev/null)
+
 ivy_duckdb_mooncake:
-	@$(MAKE) -C ivy_duckdb_mooncake GEN=ninja OVERRIDE_GIT_DESCRIBE=v1.4.1
+	@$(MAKE) -C ivy_duckdb_mooncake GEN=ninja OVERRIDE_GIT_DESCRIBE=$(DUCKDB_VERSION)
 
 format:
 	@cargo fmt
@@ -86,7 +88,12 @@ run: ivy_duckdb
 	@$(CARGO) pgrx run $(PG_VERSION) $(PG_FEATURES)
 
 test:
+	@rm -f tests/pg_regress/regression.diffs
 	@$(CARGO) pgrx regress $(PG_VERSION) --resetdb $(PG_FEATURES)
+	@if [ -e tests/pg_regress/regression.diffs ]; then \
+		cat tests/pg_regress/regression.diffs; \
+		exit 1; \
+	fi
 
 # Oracle 类型 x pg_duckdb 执行路径回归。跑在**已运行的** IvorySQL 实例上
 # （Oracle 模式 initdb，shared_preload_libraries 含 liboracle_parser,ivorysql_ora,pg_duckdb）。

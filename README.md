@@ -91,6 +91,130 @@ SELECT avg(price) FROM trades_iceberg WHERE symbol = 'AMZN';
 
 Note: The repository is renamed to `ivy_mooncake` only at the GitHub-fork level. Inside the repo, the extension, the cdylib, and all SQL-level identifiers (`pg_mooncake` extension, `mooncake.*` schema, `USING mooncake` access method, `INSTALL mooncake FROM community`) are intentionally unchanged from upstream so SQL written against `pg_mooncake` continues to work.
 
+## Self-Hosting
+
+**Roles.** Creating the extension and calling `mooncake.create_table` require a superuser, and in practice so does
+reading mirrors:
+
+- Mirrors are read by DuckDB through pg_duckdb, so a role needs pg_duckdb's `duckdb.postgres_role` (set it in
+  `postgresql.conf`, restart, then `GRANT <that role> TO <user>`). `GRANT SELECT` on the mirror alone is not enough:
+  queries fail with `DuckDB execution is not allowed because you have not been granted the duckdb.postgres_role`.
+- Mirrors are local Parquet files, and pg_duckdb blocks DuckDB's local file access for roles that are not members of
+  both `pg_read_server_files` and `pg_write_server_files`. Without them, reads fail with
+  `File system LocalFileSystem has been disabled by configuration`. Those two roles let a user read and write any file
+  the Postgres server can, so grant them only to roles you would trust as superuser.
+- `GRANT` and `REVOKE` on a mirror are not enforced: a role that can read mirrors can read all of them.
+
+Run queries on mirrors as a superuser or as one trusted role that has all three, not as application roles that should
+see only some of the data. See [Security](#security).
+
+**Where data lives.** Mirrors are stored on the local filesystem under `$PGDATA/pg_mooncake/`. This includes the
+Iceberg tables (filesystem catalog; `mooncake.list_tables()` shows each table's location), moonlink's metadata, caches,
+and the Unix socket `moonlink.sock`. Plan disk space for it alongside your Postgres data.
+
+**The moonlink worker.** Moonlink runs inside Postgres as a background worker named `moonlink` and logs to the
+Postgres server log. Postgres restarts it 15 seconds after a crash.
+
+**Local connections.** `mooncake.create_table` connects back to Postgres over its Unix socket as the current user,
+without a password, to create the mirror table and replicate from the source. `pg_hba.conf` must accept that local
+connection (for example with `trust` or `peer`).
+
+**Replication slots and WAL.** Each database with mirrors uses one logical replication slot (usually named
+`moonlink_slot_<database>`) and the publication `moonlink_pub`. Both are created by the first `mooncake.create_table`
+and dropped with the last mirror. Changes stay in `pg_wal` until they are persisted to Iceberg. To see how much WAL a
+slot retains:
+```sql
+SELECT slot_name,
+       pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) AS retained_wal,
+       pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn)) AS not_yet_persisted
+FROM pg_replication_slots WHERE slot_name LIKE 'moonlink_slot%';
+```
+`retained_wal` is what the slot keeps in `pg_wal`; `not_yet_persisted` is how far moonlink's Iceberg tables are behind.
+If you stop using pg_mooncake, drop all mirrors so that the slot is dropped and stops retaining WAL.
+
+**Mirroring from another server.** `mooncake.create_table` takes an optional connection string for the source:
+`CALL mooncake.create_table('trades_iceberg', 'trades', 'postgresql://user@host/db')`. The source server needs
+`wal_level = logical`, and the user needs permission to replicate and to alter the source table.
+<!-- RC: src_uri is not covered by the release tests; test it or drop this paragraph. -->
+
+**Renames and schema changes.** moonlink keeps each mirror under the database, schema and table name it was created
+with. pg_mooncake rejects renaming a mirror, moving it to another schema, and renaming a schema that contains mirrors.
+It cannot see a rename of the database, which runs from another database: drop that database's mirrors before
+`ALTER DATABASE ... RENAME TO` and re-create them afterwards. Column changes on a source table (for example
+`ALTER TABLE ... ADD COLUMN` or `DROP COLUMN`) put its mirrors into the errored state; drop and re-create them (see
+[Durability and Recovery](#durability-and-recovery)).
+<!-- RC: the errored state on column changes is true only with the moonlink submodule bump. -->
+
+**Monitoring.** `SELECT * FROM mooncake.list_tables();` lists the mirrors with their commit and flush LSNs.
+
+**Backups.** Mirrors can be rebuilt from their source tables. Replication slots are not part of a base backup, so after
+restoring Postgres from a backup, drop and re-create the mirrors.
+
+**Removing pg_mooncake.** Drop all mirrors first (`DROP TABLE <mirror>;`): `DROP EXTENSION pg_mooncake CASCADE` would
+drop the mirror tables without telling moonlink, which keeps replicating them. Then `DROP EXTENSION pg_mooncake;`, remove it
+from `shared_preload_libraries`, restart Postgres, and delete `$PGDATA/pg_mooncake/`.
+
+## Security
+
+- **Grant `pg_read_server_files` and `pg_write_server_files` only to roles you trust like a superuser.** Reading mirrors
+  requires them (see [Roles](#self-hosting)), and they let a role read and write any file the Postgres server can,
+  through DuckDB as well as through `COPY`. That includes every mirror's data files.
+- **Mirrors don't honour `GRANT` and `REVOKE`.** Privileges on a mirror table are not checked when it is read, so a role
+  that can read one mirror can read all of them. Limit access by controlling who has the roles above, not with
+  privileges on individual mirrors.
+- The privileges of the source table still apply to the source table itself; only reads of mirrors bypass them.
+
+## Durability and Recovery
+
+<!-- RC: this paragraph is true only with the moonlink submodule bump; re-check it against the final moonlink. -->
+Moonlink acknowledges the replication slot only up to what is persisted in Iceberg and replays the rest from the slot
+after a restart. Idle mirrors are persisted at least every 5 minutes, which bounds how much `pg_wal` they hold back.
+
+If a mirror can no longer be kept in sync (for example after `TRUNCATE`, a schema change of its source table, or a
+value it cannot store), it enters an errored state. Queries on it fail with a message that says why. Drop it and
+re-create it:
+```sql
+DROP TABLE trades_iceberg;
+CALL mooncake.create_table('trades_iceberg', 'trades');
+```
+Dropping a mirror always succeeds, even while moonlink is down. Moonlink then keeps its copy until the mirror is
+created again under the same name, which removes it. After a crash, if a mirror looks wrong, do the same.
+<!-- RC: the errored state comes from moonlink changes that are not merged yet; re-check against the final moonlink. -->
+
+## Upgrading from 0.2
+
+<!-- RC: the reason below is true only with the moonlink submodule bump; re-check it against the final moonlink. -->
+pg_mooncake 0.3 changed how moonlink persists data, so mirrors created with 0.2 must be re-created.
+
+1. Write down each mirror and its source table. moonlink keeps them in its metadata store, one row per mirror (the
+   `sqlite3` command-line tool reads it):
+   ```bash
+   sqlite3 -readonly "$PGDATA/pg_mooncake/moonlink_metadata_store.sqlite" \
+     'SELECT "database", "table" AS mirror, src_table_name AS source, src_table_uri FROM tables ORDER BY 1, 2'
+   ```
+   `src_table_uri` is the source connection string for mirrors of another server, and the local server otherwise.
+2. While still on 0.2, drop every mirror: `DROP TABLE <mirror>;`.
+3. Build and install pg_mooncake 0.3 and the pg_duckdb in its `pg_duckdb` submodule (see
+   [Installation](#installation)), then restart Postgres.
+4. In each database that has the extension, run `ALTER EXTENSION pg_mooncake UPDATE;`.
+5. Re-create the mirrors with `CALL mooncake.create_table(...)`.
+6. Optionally delete `$PGDATA/pg_mooncake/_wal/`. 0.3 no longer uses it.
+   <!-- RC: this step must not ship before the moonlink submodule bump: the pinned moonlink still writes _wal. -->
+
+If you upgraded without dropping the mirrors first, `ALTER EXTENSION pg_mooncake UPDATE` prints a warning that lists
+them. Drop and re-create each one.
+
+Installs of 0.1.x, and builds of 0.2.0 from before September 2025 (before pg_mooncake became a pg_duckdb
+subextension), cannot be upgraded with `ALTER EXTENSION`. Drop every mirror, then run
+`DROP EXTENSION pg_mooncake; CREATE EXTENSION pg_mooncake CASCADE;` in place of step 4.
+
+`mooncake.load_files` was removed. See the [CHANGELOG](CHANGELOG.md) for all changes and known limitations.
+
+## Known Issues
+
+- See [Roles](#self-hosting) for who can read mirrors, and the [CHANGELOG](CHANGELOG.md) for the other known
+  limitations.
+
 ## Upstream
 
 ivy_mooncake is a fork of [Mooncake-Labs/pg_mooncake][upstream-link] under the [MIT License][license-link].

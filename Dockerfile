@@ -84,6 +84,7 @@ COPY ivy_moonlink        ./ivy_moonlink
 COPY ivy_duckdb          ./ivy_duckdb
 COPY ivy_duckdb_mooncake ./ivy_duckdb_mooncake
 COPY src                 ./src
+COPY sql                 ./sql
 
 # Bypass git-dependent make rules in submodules. .dockerignore excludes the
 # host's .git/, so submodules' .git pointer files break. We replace each

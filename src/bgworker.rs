@@ -3,21 +3,9 @@ use pgrx::bgworkers::{
     BackgroundWorker, BackgroundWorkerBuilder, BgWorkerStartTime, SignalWakeFlags,
 };
 use pgrx::prelude::*;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use std::time::Duration;
 
-/// How long the moonlink service gets to shut down gracefully after SIGTERM
-/// before the watchdog force-exits the worker. Keep this comfortably below
-/// pg_ctl's default -t 60 so a wedged service never turns a fast shutdown
-/// into a pg_ctl timeout + orphaned worker holding shared memory.
-const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
-
 pub(crate) fn init() {
-    // pg_mooncake.enable_bgworker GUC toggle. When off, skip registration
-    // so the moonlink bgworker never starts. Mirror tables won't work, but
-    // pg_duckdb-only queries still do. Takes effect on PG restart (the GUC
-    // is Postmaster context — RegisterBackgroundWorker is only legal here).
     if !crate::guc::ENABLE_BGWORKER.get() {
         return;
     }
@@ -30,99 +18,131 @@ pub(crate) fn init() {
         .load();
 }
 
-/// Guarantee the worker exits when the postmaster wants it gone, even if the
-/// tokio runtime cannot drain: moonlink's graceful path only aborts its API
-/// servers, so any task stuck in a non-cancellable blocking call (e.g. a wedged
-/// replication or flush task) previously hung runtime drop forever. The
-/// postmaster's fast shutdown then timed out and left an orphan worker attached
-/// to shared memory, blocking the next start with "pre-existing shared memory
-/// block is still in use".
-///
-/// Three ways out, all handled here:
-///   - SIGTERM (fast/immediate shutdown of a backend): grace period, then exit.
-///   - SIGQUIT (immediate shutdown): exit right away, no grace.
-///   - postmaster death without any signal (kill -9): no signal is ever
-///     delivered, so watch for our parent changing. Regular Postgres children
-///     notice this through the postmaster-death pipe they wait on; this worker
-///     never reaches such a wait, which is exactly how it used to survive as an
-///     orphan.
-///
-/// The signal handlers only store into an atomic, which is async-signal-safe,
-/// and they go through signal-hook-registry so moonlink's own tokio signal
-/// stream still sees the same signals. Exiting is safe: the worker holds no
-/// Postgres state that outlives it, and the kernel reclaims whatever a wedged
-/// task was holding.
-fn spawn_shutdown_watchdog() {
-    let term = Arc::new(AtomicBool::new(false));
-    let quit = Arc::new(AtomicBool::new(false));
-    // Captured before the thread starts, while the postmaster is still our
-    // parent. Comparing against this later detects postmaster death regardless
-    // of which process adopts us (init, or a container subreaper).
-    let postmaster_pid = unsafe { libc::getppid() };
-    // Safety: the handlers only perform an atomic store, which is
-    // async-signal-safe.
-    let term_flag = term.clone();
-    unsafe {
-        signal_hook_registry::register(libc::SIGTERM, move || {
-            term_flag.store(true, Ordering::SeqCst);
-        })
-    }
-    .expect("failed to register SIGTERM watchdog handler");
-    let quit_flag = quit.clone();
-    unsafe {
-        signal_hook_registry::register(libc::SIGQUIT, move || {
-            quit_flag.store(true, Ordering::SeqCst);
-        })
-    }
-    .expect("failed to register SIGQUIT watchdog handler");
-
-    std::thread::spawn(move || {
-        loop {
-            // Immediate shutdown (postmaster crash recovery / pg_ctl -m
-            // immediate): children must exit right away, no grace.
-            if quit.load(Ordering::SeqCst) {
-                std::process::exit(2);
-            }
-            if term.load(Ordering::SeqCst) {
-                break;
-            }
-            if unsafe { libc::getppid() } != postmaster_pid {
-                eprintln!(
-                    "moonlink bgworker: postmaster (pid {postmaster_pid}) is gone; exiting so the \
-                     next startup is not blocked by our shared memory attachment"
-                );
-                std::process::exit(2);
-            }
-            std::thread::sleep(Duration::from_millis(200));
-        }
-        let deadline = std::time::Instant::now() + SHUTDOWN_GRACE;
-        while std::time::Instant::now() < deadline {
-            if quit.load(Ordering::SeqCst) {
-                std::process::exit(2);
-            }
-            std::thread::sleep(Duration::from_millis(200));
-        }
-        // Still alive: the graceful path is stuck. Force the exit the
-        // postmaster is waiting for.
-        eprintln!(
-            "moonlink bgworker: graceful shutdown did not finish within {:?} after SIGTERM; force exiting",
-            SHUTDOWN_GRACE
-        );
-        std::process::exit(0);
-    });
-}
-
 #[pg_guard]
 #[no_mangle]
 extern "C-unwind" fn moonlink_main(_arg: pg_sys::Datum) {
     std::env::set_var("RUST_BACKTRACE", "1");
     BackgroundWorker::attach_signal_handlers(SignalWakeFlags::SIGTERM);
-    spawn_shutdown_watchdog();
-    start();
+    // moonlink's own SIGTERM handling (tokio::signal) chains to the pgrx handler above, which calls into Postgres and
+    // panics on any thread but this one; the panic can also lose the shutdown request. A signal sent to the process
+    // goes to a thread that doesn't block it, so every moonlink thread blocks the shutdown signals and only this
+    // thread, which just waits for moonlink, receives them. Threads inherit the mask of the thread that creates them:
+    // the moonlink thread and the runtime's workers are created while this thread blocks the signals, and
+    // on_thread_start also covers blocking-pool threads started later. SIGQUIT (immediate shutdown) stays deliverable
+    // everywhere.
+    //
+    // moonlink keeps running under block_on, as it did on this thread before, rather than as a runtime task: as a task,
+    // fast stops crashed the worker far more often (moonlink's shutdown races play out differently).
+    let postmaster_pid = unsafe { libc::getppid() };
+    let original_mask = block_shutdown_signals();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .on_thread_start(|| {
+            block_shutdown_signals();
+        })
+        .build()
+        .expect("failed to build the moonlink runtime");
+    // The main thread's stack size: moonlink's startup and recovery run inline in this future, and have overflowed a
+    // smaller stack in debug builds.
+    let moonlink = std::thread::Builder::new()
+        .name("moonlink".to_owned())
+        .stack_size(MOONLINK_THREAD_STACK_SIZE)
+        .spawn(move || {
+            let result = runtime.block_on(start_with_config(service_config()));
+            runtime.shutdown_timeout(Duration::from_secs(5));
+            result
+        })
+        .expect("failed to start the moonlink thread");
+    set_signal_mask(&original_mask);
+    wait_for_moonlink(&moonlink, postmaster_pid);
+    // An error is raised here, under pg_guard, so it is reported like any other worker error, as before.
+    match moonlink.join() {
+        Ok(result) => result.unwrap(),
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
+    // moonlink returns only after SIGTERM. Postgres restarts a background worker only after a non-zero exit, so a
+    // SIGTERM outside a server shutdown (pg_terminate_backend, a stray kill) would otherwise leave every mirror
+    // without moonlink until the next server restart. A shutdown stays a clean exit.
+    if !postmaster_stopping() {
+        log!("moonlink stopped on SIGTERM outside a server shutdown; exiting with code 1 so that it is restarted");
+        unsafe { pg_sys::proc_exit(1) };
+    }
 }
 
-pub fn start() {
-    let config = ServiceConfig {
+const MOONLINK_THREAD_STACK_SIZE: usize = 8 << 20;
+
+/// Waits for the moonlink thread to finish. A SIGTERM that arrives before moonlink has installed its own handler
+/// reaches only pgrx's, and moonlink would never stop: once one has arrived, raise it again on this thread (the only
+/// one that takes it) until moonlink is gone. moonlink waits for SIGTERM once, so repeats are harmless.
+fn wait_for_moonlink(
+    moonlink: &std::thread::JoinHandle<moonlink_service::Result<()>>,
+    postmaster_pid: libc::pid_t,
+) {
+    const POLL_INTERVAL: Duration = Duration::from_millis(200);
+    const RAISE_INTERVAL: Duration = Duration::from_secs(2);
+    let mut last_raise: Option<std::time::Instant> = None;
+    let mut shutdown_started = None;
+    while !moonlink.is_finished() {
+        std::thread::sleep(POLL_INTERVAL);
+        if unsafe { libc::getppid() } != postmaster_pid {
+            unsafe { libc::_exit(2) };
+        }
+        if BackgroundWorker::sigterm_received() && shutdown_started.is_none() {
+            shutdown_started = Some(std::time::Instant::now());
+        }
+        if shutdown_started.is_some_and(|at| at.elapsed() >= Duration::from_secs(10)) {
+            let code = if postmaster_stopping() { 0 } else { 1 };
+            unsafe { libc::_exit(code) };
+        }
+        if shutdown_started.is_some()
+            && !moonlink.is_finished()
+            && last_raise.is_none_or(|at| at.elapsed() >= RAISE_INTERVAL)
+        {
+            unsafe { libc::raise(libc::SIGTERM) };
+            last_raise = Some(std::time::Instant::now());
+        }
+    }
+}
+
+/// Whether the postmaster is shutting down. It records "stopping" in postmaster.pid (the PM_STATUS line) for smart,
+/// fast and immediate shutdowns before it signals any child, so a worker that got SIGTERM because of a shutdown
+/// always sees it. Unreadable counts as not stopping: an extra restart is better than a worker that stays down.
+fn postmaster_stopping() -> bool {
+    const LOCK_FILE_LINE_PM_STATUS: usize = 8;
+    let data_dir = unsafe { std::ffi::CStr::from_ptr(pg_sys::DataDir) }.to_string_lossy();
+    std::fs::read_to_string(std::path::Path::new(data_dir.as_ref()).join("postmaster.pid"))
+        .ok()
+        .and_then(|pid_file| {
+            pid_file
+                .lines()
+                .nth(LOCK_FILE_LINE_PM_STATUS - 1)
+                .map(|status| status.trim() == "stopping")
+        })
+        .unwrap_or(false)
+}
+
+/// Blocks SIGTERM, SIGHUP and SIGINT on the calling thread and returns its previous signal mask.
+fn block_shutdown_signals() -> libc::sigset_t {
+    unsafe {
+        let mut signals: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut signals);
+        for signal in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
+            libc::sigaddset(&mut signals, signal);
+        }
+        let mut previous: libc::sigset_t = std::mem::zeroed();
+        let rc = libc::pthread_sigmask(libc::SIG_BLOCK, &signals, &mut previous);
+        assert_eq!(rc, 0, "pthread_sigmask failed");
+        previous
+    }
+}
+
+fn set_signal_mask(mask: &libc::sigset_t) {
+    let rc = unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, mask, std::ptr::null_mut()) };
+    assert_eq!(rc, 0, "pthread_sigmask failed");
+}
+
+fn service_config() -> ServiceConfig {
+    ServiceConfig {
         base_path: "pg_mooncake".to_owned(),
         data_server_uri: None,
         rest_api_port: None,
@@ -130,14 +150,5 @@ pub fn start() {
         tcp_port: None,
         log_directory: None,
         otel_export_target: None,
-    };
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("failed to build moonlink tokio runtime");
-    let result = runtime.block_on(start_with_config(config));
-    // Don't wait forever for tasks that never reach a cancellation point;
-    // leaked tasks die with the process right after this function returns.
-    runtime.shutdown_timeout(Duration::from_secs(5));
-    result.unwrap();
+    }
 }
