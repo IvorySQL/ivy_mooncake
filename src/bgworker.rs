@@ -13,7 +13,9 @@ pub(crate) fn init() {
         .set_library("pg_mooncake")
         .set_function("moonlink_main")
         .enable_shmem_access(None)
-        .set_start_time(BgWorkerStartTime::ConsistentState)
+        // Not on a standby: moonlink can't replicate from a read-only server, and its attempts would error the
+        // mirrors. Postgres starts the worker once recovery ends, at startup or on promotion.
+        .set_start_time(BgWorkerStartTime::RecoveryFinished)
         .set_restart_time(Some(Duration::from_secs(15)))
         .load();
 }
@@ -61,8 +63,9 @@ extern "C-unwind" fn moonlink_main(_arg: pg_sys::Datum) {
         Err(panic) => std::panic::resume_unwind(panic),
     }
     // moonlink returns only after SIGTERM. Postgres restarts a background worker only after a non-zero exit, so a
-    // SIGTERM outside a server shutdown (pg_terminate_backend, a stray kill) would otherwise leave every mirror
-    // without moonlink until the next server restart. A shutdown stays a clean exit.
+    // SIGTERM outside a server shutdown (a kill from outside Postgres: the worker isn't in the ProcArray, so
+    // pg_terminate_backend can't reach it) would otherwise leave every mirror without moonlink until the next server
+    // restart. A shutdown stays a clean exit.
     if !postmaster_stopping() {
         log!("moonlink stopped on SIGTERM outside a server shutdown; exiting with code 1 so that it is restarted");
         unsafe { pg_sys::proc_exit(1) };
@@ -143,7 +146,7 @@ fn set_signal_mask(mask: &libc::sigset_t) {
 
 fn service_config() -> ServiceConfig {
     ServiceConfig {
-        base_path: "pg_mooncake".to_owned(),
+        base_path: crate::data_directory::data_directory(),
         data_server_uri: None,
         rest_api_port: None,
         otel_ingestion_api_port: None,

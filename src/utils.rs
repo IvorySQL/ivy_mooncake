@@ -65,8 +65,9 @@ pub(crate) fn connect(slot: &mut Option<UnixStream>) -> Result<&mut UnixStream, 
         // The background worker binds the socket asynchronously after postmaster startup.
         let mut delay = Duration::from_millis(50);
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let socket = crate::data_directory::socket_path();
         let stream = loop {
-            match block_on(UnixStream::connect("pg_mooncake/moonlink.sock")) {
+            match block_on(UnixStream::connect(&socket)) {
                 Ok(stream) => break stream,
                 Err(err) if std::time::Instant::now() < deadline => {
                     pgrx::log!("moonlink not ready ({err}), retrying in {delay:?}");
@@ -149,3 +150,18 @@ macro_rules! rpc {
     }};
 }
 pub(crate) use rpc;
+
+/// Whether `relid` is a mooncake mirror: a relation using the `mooncake` table access method.
+pub(crate) unsafe fn is_mirror(relid: pg_sys::Oid) -> bool {
+    let mooncake_am = pg_sys::get_table_am_oid(c"mooncake".as_ptr(), true);
+    if mooncake_am == pg_sys::InvalidOid {
+        return false;
+    }
+    let rel = pg_sys::RelationIdGetRelation(relid);
+    if rel.is_null() {
+        return false;
+    }
+    let relam = (*(*rel).rd_rel).relam;
+    pg_sys::RelationClose(rel);
+    relam == mooncake_am
+}

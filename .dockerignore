@@ -14,8 +14,10 @@ ivy_moonlink/target/
 ivy_duckdb_mooncake/build/
 
 # Cargo
-.cargo/
 **/.cargo/
+!.cargo/
+.cargo/*
+!.cargo/config.toml
 
 # Editor / IDE
 .vscode/
