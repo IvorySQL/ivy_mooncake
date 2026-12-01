@@ -14,7 +14,7 @@
 - **Postgres-native** allowing you to query a columnstore table just like a regular Postgres table.
 - **Iceberg-native** making your data readily accessible by other query engines.
 
-This fork tracks IvorySQL-maintained branches of `pg_duckdb`, `moonlink`, and `duckdb_mooncake` (`ivy_duckdb`, `ivy_moonlink`, `ivy_duckdb_mooncake`). The repository name is `ivy_mooncake`, but the extension it installs is unchanged — `pg_mooncake` — so SQL-side compatibility with upstream is preserved.
+This fork uses the IvorySQL submodules `ivy_duckdb`, `ivy_moonlink`, and `ivy_duckdb_mooncake`. The extension is installed as `pg_mooncake`. See [the pinned dependencies](docs/ARCHITECTURE.md) for the upstream changes available in this checkout.
 
 ## Run with Docker (preview)
 
@@ -247,6 +247,12 @@ CALL mooncake.create_table('trades_iceberg', 'trades');
 ```
 Dropping a mirror always succeeds, even while moonlink is down. Moonlink then keeps its copy until the mirror is
 created again under the same name, which removes it. After a crash, if a mirror looks wrong, do the same.
+
+## Upgrading an IvorySQL install from 0.2.0
+
+Install the new binaries, restart IvorySQL, then run `ALTER EXTENSION pg_mooncake UPDATE TO '0.3.0';` in each
+database that uses the extension. The SQL update removes `mooncake.load_files`. The IvorySQL Moonlink dependency
+still uses its existing storage layout.
 
 ## Coming from 0.1.x
 

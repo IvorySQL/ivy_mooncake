@@ -39,10 +39,7 @@ fn find_tableam_header() -> Option<PathBuf> {
     for pg_config in candidates.into_iter().flatten() {
         println!("cargo:rerun-if-env-changed=PG_CONFIG");
         println!("cargo:rerun-if-env-changed=PGRX_PG_CONFIG_PATH");
-        let Ok(out) = Command::new(&pg_config)
-            .arg("--includedir-server")
-            .output()
-        else {
+        let Ok(out) = Command::new(&pg_config).arg("--includedir-server").output() else {
             continue;
         };
         if !out.status.success() {

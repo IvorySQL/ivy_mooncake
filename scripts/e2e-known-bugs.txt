@@ -61,4 +61,3 @@ bug mirror-privileges-not-enforced Postgres privileges are not checked on mirror
 check roles.postgres_role_reads_granted_mirror mirror-read-needs-server-file-roles ^unexpected output: \[SELECT count\(\*\) FROM t_mc;\] stderr: \[ERROR: +\(PGDuckDB/Duckdb_ExecCustomScan_Cpp\) Permission Error: File system LocalFileSystem has been disabled by configuration\]$
 check roles.mirror_without_grant_denied mirror-privileges-not-enforced ^unexpected output: \[SELECT \* FROM secret_mc; 42\] stderr: \[\]$
 check roles.mirror_after_revoke_all_denied mirror-privileges-not-enforced ^unexpected output: \[SELECT \* FROM revoked_mc; 7\] stderr: \[\]$
-

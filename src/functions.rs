@@ -605,11 +605,7 @@ fn drop_orphan_slots() -> TableIterator<
         for (i, (slot, active_pid)) in orphans.into_iter().enumerate() {
             // Terminate the active replication client first if needed.
             if let Some(pid) = active_pid {
-                let _ = client.update(
-                    &format!("SELECT pg_terminate_backend({pid})"),
-                    None,
-                    &[],
-                );
+                let _ = client.update(&format!("SELECT pg_terminate_backend({pid})"), None, &[]);
             }
 
             // Drop the slot. Use quote_literal-style format to avoid SQL
@@ -657,13 +653,7 @@ fn attempt_drop_publication(client: &mut pgrx::spi::SpiClient<'_>) -> bool {
             None,
             &[],
         )
-        .map(|t| {
-            t.first()
-                .get::<bool>(1)
-                .ok()
-                .flatten()
-                .unwrap_or(false)
-        })
+        .map(|t| t.first().get::<bool>(1).ok().flatten().unwrap_or(false))
         .unwrap_or(false);
 
     if exists {

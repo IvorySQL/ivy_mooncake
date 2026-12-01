@@ -323,11 +323,11 @@ moonlink_restarted() { local p; p=$(moonlink_pid); [[ -n $p && $p != "$1" ]]; }
 SITE_SED='
   s#^.*/registry/src/[^/]+/##
   s#^.*/git/checkouts/[^/]+/[^/]+/##
-  s#^/([^/]+/)*(moonlink/src/(moonlink|moonlink_[a-z_]+)/src/)#\2#'
+  s#^/([^/]+/)*(ivy_)?(moonlink/src/(moonlink|moonlink_[a-z_]+)/src/)#\3#'
 PATH_SED='
   s#/[^ ]*/registry/src/[^/ ]+/##g
   s#/[^ ]*/git/checkouts/[^/ ]+/[^/ ]+/##g
-  s#/[^ ]*/(moonlink/src/(moonlink|moonlink_[a-z_]+)/src/)#\1#g
+  s#/[^ ]*/(ivy_)?(moonlink/src/(moonlink|moonlink_[a-z_]+)/src/)#\2#g
   s#(^| )/([^/ ]+/)+([^/ ]+)#\1\3#g'
 panic_lines() {
   grep -a 'panicked at' "$OUT/postgres.log" 2>/dev/null | sed -E '
@@ -573,7 +573,7 @@ build_info() {
   echo "BUILD harness_commit=$(git -C "$SCRIPT_DIR" rev-parse HEAD 2>/dev/null || echo unknown)$dirty"
   local sub pin head
   echo "BUILD build_src=$BUILD_SRC commit=$(git -C "$BUILD_SRC" rev-parse HEAD 2>/dev/null || echo unknown)$([[ -n $(git -C "$BUILD_SRC" status --porcelain --untracked-files=no 2>/dev/null) ]] && echo ' (uncommitted changes)')"
-  for sub in moonlink duckdb_mooncake pg_duckdb; do
+  for sub in ivy_moonlink ivy_duckdb_mooncake ivy_duckdb; do
     pin=$(git -C "$BUILD_SRC" ls-tree HEAD "$sub" 2>/dev/null | awk '{print $3}')
     head=$(git -C "$BUILD_SRC/$sub" rev-parse HEAD 2>/dev/null)
     echo "BUILD checkout_${sub}_commit=${head:-unknown}${pin:+ pinned=$pin}$([[ -n $pin && $pin != "$head" ]] && echo ' (differs from pin)')"
@@ -608,7 +608,7 @@ COMMUNITY_DUCKDB_MOONCAKE_REF=${COMMUNITY_DUCKDB_MOONCAKE_REF:-bd9e5f3ade4ae41d5
 scenario_build() {
   new_cluster build || return
   local r ver="" path="" pin head lock changes rc sha info
-  local dm=$BUILD_SRC/duckdb_mooncake
+  local dm=$BUILD_SRC/ivy_duckdb_mooncake
   r=$(psqlq -c "SELECT r['extension_version']::text || ' ' || r['install_path']::text FROM duckdb.query(\$\$ SELECT extension_version, install_path FROM duckdb_extensions() WHERE extension_name = 'mooncake' AND loaded \$\$) r" 2>&1)
   echo "BUILD duckdb_mooncake_loaded=$(echo "$r" | one_line 200)"
   echo "BUILD pg_mooncake_extversion=$(psqlq -c "SELECT extversion FROM pg_extension WHERE extname = 'pg_mooncake'" 2>&1 | one_line 80)"
@@ -617,14 +617,14 @@ scenario_build() {
     result duckdb_mooncake_loaded 0 "$ver from $path"
   else result duckdb_mooncake_loaded 1 "$(echo "$r" | one_line 200)"; fi
 
-  pin=$(git -C "$BUILD_SRC" ls-tree HEAD duckdb_mooncake 2>/dev/null | awk '{print $3}')
+  pin=$(git -C "$BUILD_SRC" ls-tree HEAD ivy_duckdb_mooncake 2>/dev/null | awk '{print $3}')
   if [[ $pin == "$COMMUNITY_DUCKDB_MOONCAKE_REF" ]]; then result duckdb_mooncake_pin_is_community_build 0
-  else result duckdb_mooncake_pin_is_community_build 1 "pin [$pin], community build for DuckDB v1.4.1 is $COMMUNITY_DUCKDB_MOONCAKE_REF"; fi
+  else result duckdb_mooncake_pin_is_community_build 1 "pin [$pin], expected upstream extension source is $COMMUNITY_DUCKDB_MOONCAKE_REF"; fi
   # The next checks read the duckdb_mooncake checkout. An uninitialized submodule would resolve to
   # the superproject, so it is detected and the checks are skipped with a hint.
   local top; top=$(git -C "$dm" rev-parse --show-toplevel 2>/dev/null)
   if [[ -z $top || $top != "$(cd "$dm" 2>/dev/null && pwd -P)" ]]; then
-    local hint="duckdb_mooncake submodule not checked out in $BUILD_SRC; run: git -C $BUILD_SRC submodule update --init duckdb_mooncake"
+    local hint="duckdb_mooncake submodule not checked out in $BUILD_SRC; run: git -C $BUILD_SRC submodule update --init ivy_duckdb_mooncake"
     result duckdb_mooncake_is_pinned_commit skip "$hint"
     result duckdb_mooncake_moonlink_rpc_rev skip "$hint"
     result duckdb_mooncake_checkout_unmodified skip "$hint"

@@ -4212,9 +4212,8 @@ dependencies = [
 
 [[package]]
 name = "pg_mooncake"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
- "bincode",
  "libc",
  "moonlink_rpc",
  "moonlink_service",
@@ -4222,9 +4221,7 @@ dependencies = [
  "pgrx",
  "postgres",
  "postgres-native-tls",
- "regex",
  "serde_json",
- "signal-hook-registry",
  "tokio",
 ]
 

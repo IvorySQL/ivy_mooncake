@@ -503,7 +503,7 @@ def panic_site(line):
     reg = re.search(r"/registry/src/[^/]+/(.+)$", path)
     if reg:
         return reg.group(1)
-    ml = re.search(r"(?:^|/)(moonlink/src/.+)$", path)
+    ml = re.search(r"(?:^|/)(?:ivy_)?(moonlink/src/.+)$", path)
     return ml.group(1) if ml else path
 
 

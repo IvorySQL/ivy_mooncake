@@ -79,12 +79,13 @@ RUN cargo pgrx init --pg18="$(cat /etc/pgconfig)"
 WORKDIR /ivy_mooncake
 
 # Copy manifest + 3 submodules + sources.
-COPY Cargo.toml Makefile pg_mooncake.control rust-toolchain.toml ./
+COPY Cargo.toml Cargo.lock Makefile pg_mooncake.control rust-toolchain.toml ./
 COPY .cargo/config.toml ./.cargo/config.toml
 COPY ivy_moonlink        ./ivy_moonlink
 COPY ivy_duckdb          ./ivy_duckdb
 COPY ivy_duckdb_mooncake ./ivy_duckdb_mooncake
 COPY src                 ./src
+COPY sql                 ./sql
 
 # Bypass git-dependent make rules in submodules. .dockerignore excludes the
 # host's .git/, so submodules' .git pointer files break. We replace each
@@ -214,7 +215,7 @@ ENV LANG=C.UTF-8 \
 # Mooncake iceberg warehouse + temp dir (volume-mount in production).
 ENV MOONCAKE_WAREHOUSE=/var/lib/ivorysql/mooncake
 RUN mkdir -p "${MOONCAKE_WAREHOUSE}" /tmp/moonlink_temp_file \
- && chown --reference=/var/lib/ivorysql "${MOONCAKE_WAREHOUSE}" \
+ && chown "ivorysql:$(id -gn ivorysql)" "${MOONCAKE_WAREHOUSE}" \
  && chmod 0700 "${MOONCAKE_WAREHOUSE}" \
  && chmod 0777 /tmp/moonlink_temp_file
 

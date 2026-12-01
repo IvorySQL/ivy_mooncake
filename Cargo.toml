@@ -35,7 +35,6 @@ pgrx = "=0.16.1"
 # head.
 postgres = { git = "https://github.com/Mooncake-Labs/rust-postgres.git", rev = "14c8e599f5551a8caa96ff5023685a6f537a1455" }
 postgres-native-tls = { git = "https://github.com/Mooncake-Labs/rust-postgres.git", rev = "14c8e599f5551a8caa96ff5023685a6f537a1455" }
-regex = "1"
 serde_json = "1"
 tokio = "1.48"
 libc = "0.2"

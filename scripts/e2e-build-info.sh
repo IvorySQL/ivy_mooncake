@@ -12,7 +12,7 @@
 set -euo pipefail
 
 ext=${1:?usage: $0 <mooncake.duckdb_extension> [duckdb_mooncake checkout]}
-dm=${2:-$(cd "$(dirname "$0")/.." && pwd)/duckdb_mooncake}
+dm=${2:-$(cd "$(dirname "$0")/.." && pwd)/ivy_duckdb_mooncake}
 [[ -f $ext ]] || { echo "$ext: no such file" >&2; exit 2; }
 # Every probe runs before anything is written. One that fails records "unknown", which the gate
 # never accepts, and makes this script exit 1; the file is replaced atomically.

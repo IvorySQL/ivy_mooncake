@@ -43,7 +43,7 @@ jobs:
           persist-credentials: false
       # cargo fmt reads the moonlink path dependencies' manifests.
       - name: Check out moonlink
-        run: git submodule update --init --depth 1 moonlink
+        run: git submodule update --init --depth 1 ivy_moonlink
       - name: Install the Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - run: cargo fmt --check
@@ -63,7 +63,7 @@ jobs:
 
       - name: Read the submodule commit
         id: pin
-        run: echo "commit=$(git rev-parse HEAD:duckdb_mooncake)" >> "$GITHUB_OUTPUT"
+        run: echo "commit=$(git rev-parse HEAD:ivy_duckdb_mooncake)-$(git rev-parse HEAD:ivy_duckdb)" >> "$GITHUB_OUTPUT"
 
       # The extension only changes with the submodule commit, so a hit skips the whole build.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -74,7 +74,7 @@ jobs:
 
       - name: Check out duckdb_mooncake
         if: steps.cache.outputs.cache-hit != 'true'
-        run: git submodule update --init --recursive --depth 1 duckdb_mooncake
+        run: git submodule update --init --recursive --depth 1 ivy_duckdb_mooncake ivy_duckdb
 
       - name: Install build dependencies
         if: steps.cache.outputs.cache-hit != 'true'
@@ -107,14 +107,15 @@ jobs:
         env:
           CMAKE_PREFIX_PATH: ${{ runner.temp }}/croaring
         run: |
-          make duckdb_mooncake
+          make ivy_duckdb_mooncake
           mkdir -p dist
-          cp duckdb_mooncake/build/release/extension/mooncake/mooncake.duckdb_extension dist/
+          cp ivy_duckdb_mooncake/build/release/extension/mooncake/mooncake.duckdb_extension dist/
 
       # DuckDB loads an extension only into the DuckDB version recorded in its metadata footer.
       - name: Check the extension's DuckDB version
         run: |
-          version=$(sed -n 's/^DUCKDB_VERSION := //p' Makefile)
+          git submodule update --init --depth 1 ivy_duckdb
+          version=$(make -s duckdb-version)
           tail -c 512 dist/mooncake.duckdb_extension | tr -d '\0' | grep -q -F "$version" ||
             { echo "dist/mooncake.duckdb_extension was not built for DuckDB $version" >&2; exit 1; }
 
@@ -140,7 +141,7 @@ jobs:
           persist-credentials: false
 
       - name: Check out moonlink and pg_duckdb
-        run: git submodule update --init --recursive --depth 1 moonlink pg_duckdb
+        run: git submodule update --init --recursive --depth 1 ivy_moonlink ivy_duckdb
 
       - uses: ./.github/actions/setup
         with:
@@ -180,8 +181,8 @@ jobs:
       # duckdb_mooncake is checked out for the build-provenance checks only.
       - name: Check out submodules
         run: |
-          git submodule update --init --recursive --depth 1 moonlink pg_duckdb
-          git submodule update --init --depth 1 duckdb_mooncake
+          git submodule update --init --recursive --depth 1 ivy_moonlink ivy_duckdb
+          git submodule update --init --depth 1 ivy_duckdb_mooncake
 
       - uses: ./.github/actions/setup
         with:
@@ -235,8 +236,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check out moonlink and pg_duckdb
-        run: git submodule update --init --recursive --depth 1 moonlink pg_duckdb
+      - name: Check out submodules
+        run: git submodule update --init --recursive --depth 1
       - name: Free disk space
         run: |
           # The image builds DuckDB and a fat-LTO release of pg_mooncake.
@@ -245,14 +246,14 @@ jobs:
       - run: docker build --tag pg_mooncake:ci .
       - name: Run the image
         run: |
-          docker run -d --name mooncake -e POSTGRES_PASSWORD=ci pg_mooncake:ci
+          docker run -d --name mooncake -e IVORYSQL_PASSWORD=ci pg_mooncake:ci
           # The entrypoint's initialization server listens only on the Unix socket, the final one on TCP too.
           for _ in $(seq 90); do
-            docker exec mooncake pg_isready -q -h 127.0.0.1 -U postgres && break
+            docker exec mooncake pg_isready -q -h 127.0.0.1 -U ivorysql && break
             sleep 2
           done
-          docker exec mooncake pg_isready -h 127.0.0.1 -U postgres
-          docker exec -i mooncake psql -U postgres -v ON_ERROR_STOP=1 -qAt > "$RUNNER_TEMP/result.txt" <<'SQL'
+          docker exec mooncake pg_isready -h 127.0.0.1 -U ivorysql
+          docker exec -i mooncake psql -U ivorysql -d postgres -v ON_ERROR_STOP=1 -qAt > "$RUNNER_TEMP/result.txt" <<'SQL'
           CREATE EXTENSION pg_mooncake CASCADE;
           CREATE TABLE t (id int PRIMARY KEY, v text);
           INSERT INTO t SELECT g, md5(g::text) FROM generate_series(1, 1000) g;
@@ -263,10 +264,10 @@ jobs:
           SQL
           cat "$RUNNER_TEMP/result.txt"
           [[ $(sed -n 1p "$RUNNER_TEMP/result.txt") == "1001|501501" ]]
-          [[ $(sed -n 2p "$RUNNER_TEMP/result.txt") == /var/lib/postgresql/18/mooncake ]]
-          docker exec mooncake test -S /var/lib/postgresql/18/mooncake/moonlink.sock
+          [[ $(sed -n 2p "$RUNNER_TEMP/result.txt") == /var/lib/ivorysql/mooncake ]]
+          docker exec mooncake test -S /var/lib/ivorysql/mooncake/moonlink.sock
           # moonlink's files are outside the data directory, so a base backup works.
-          docker exec mooncake pg_basebackup -U postgres -D /tmp/basebackup -Ft -X fetch
+          docker exec mooncake pg_basebackup -U ivorysql -D /tmp/basebackup -Ft -X fetch
       - name: Show the container log
         if: failure()
         run: docker logs mooncake || true

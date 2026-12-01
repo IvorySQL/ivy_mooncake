@@ -1,8 +1,9 @@
 # pg_mooncake architecture
 
-**Submodule pins.** moonlink `37b040f9`, pg_duckdb `v1.0.0-mooncake.1` (Mooncake-Labs/pg_duckdb), duckdb_mooncake
-`bd9e5f3`, on DuckDB v1.4.1. This is the only place the docs list them. Statements tagged **[pins]**, here and in
-[AGENTS.md](../AGENTS.md), hold at these pins and must be re-verified when a pin moves.
+**Submodule pins.** `ivy_moonlink` is at `a3f14c7`, `ivy_duckdb` is at `5577e87` (DuckDB v1.4.3), and
+`ivy_duckdb_mooncake` is at `bd9e5f3`. The upstream Moonlink 0.3 release pin `37b040f9` requires porting the IvorySQL
+type mappings and recovery fixes in `ivy_moonlink`. Sections about upstream Moonlink 0.3 describe its behavior.
+Verify the corresponding behavior against the IvorySQL pins before releasing.
 
 ## Processes and data flow
 
@@ -20,7 +21,7 @@
             │                 publication moonlink_pub) ◄── pgoutput from the source    │
             │   per mirror:   table handler → mem buffers → parquet + index files       │
             │                 → Iceberg snapshots (filesystem catalog) → files ─────────┘
-            │                 (no WAL: the slot is acknowledged up to what Iceberg holds) │
+            │                 (replication slot tracks ingestion progress)                 │
             └─────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -128,6 +129,6 @@ data file paths (concatenated bytes), puffin file paths (concatenated bytes)
 
 | Artifact | Built from | Notes |
 |---|---|---|
-| `pg_duckdb.so`, `libduckdb.so` | `make pg_duckdb` | DuckDB from `pg_duckdb/third_party/duckdb` with json, icu, httpfs (httpfs fetched by git) |
-| `mooncake.duckdb_extension` | `make duckdb_mooncake` | Second DuckDB v1.4.1 tree; `moonlink_ffi` staticlib via Corrosion; nanoarrow; CRoaring ≥ 1.x |
+| `pg_duckdb.so`, `libduckdb.so` | `make ivy_duckdb` | DuckDB from `ivy_duckdb/third_party/duckdb` with json, icu, httpfs (httpfs fetched by git) |
+| `mooncake.duckdb_extension` | `make ivy_duckdb_mooncake` | Same DuckDB tree as `ivy_duckdb`; `moonlink_ffi` staticlib via Corrosion; nanoarrow; CRoaring ≥ 1.x |
 | `pg_mooncake.so` | `make install` (`cargo pgrx install --release`) | Links moonlink through `moonlink_service`. **[pins]** Default features → `storage-fs`, sqlite metadata. Release profile is fat LTO |

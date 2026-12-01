@@ -5,6 +5,9 @@ It keeps a columnstore mirror of a regular Postgres table in Iceberg, up to date
 analytics queries on the mirror in DuckDB through pg_duckdb. It is a new design: 0.1.x stored data in columnstore
 tables of its own, and nothing is migrated from it; see [Coming from 0.1.x](README.md#coming-from-01x).
 
+This checkout backports the pg_mooncake changes to IvorySQL. The notes below describe the upstream 0.3.0 release.
+Its Moonlink release pin and its DuckDB fork are separate from the [IvorySQL submodule pins](docs/ARCHITECTURE.md).
+
 ### Overview
 - `CALL mooncake.create_table('<mirror>', '<source>')` creates the mirror table, copies the source into it, and from
   then on applies every committed change of the source from a logical replication slot.

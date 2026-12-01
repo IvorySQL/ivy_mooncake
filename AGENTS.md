@@ -120,15 +120,15 @@ cannot: moonlink down or hung, restarts, crashes, DDL and TRUNCATE on sources. S
 pushes). Run the gate yourself before changing the worker, the RPC client or DROP handling.
 
 ```bash
-git clone --recurse-submodules https://github.com/Mooncake-Labs/pg_mooncake.git && cd pg_mooncake
-# Rust: rustup picks up rust-toolchain.toml (1.88.0, clippy, rustfmt). pgrx needs rustfmt at build time.
+git clone --recurse-submodules https://github.com/IvorySQL/ivy_mooncake.git && cd ivy_mooncake
+# Rust: rustup picks up rust-toolchain.toml (1.91.1, clippy, rustfmt). pgrx needs rustfmt at build time.
 cargo install --locked cargo-pgrx@0.16.1
 cargo pgrx init --pg17 download --pg18 download    # or --pgNN "$(which pg_config)" for an existing install
 ```
 Build and install for one PG major (repeat with `pg17`):
 ```bash
 export PG_VERSION=pg18
-make pg_duckdb PG_VERSION=$PG_VERSION    # pg_duckdb + libduckdb into that PG
+make ivy_duckdb PG_VERSION=$PG_VERSION    # pg_duckdb + libduckdb into that PG
 make install PG_VERSION=$PG_VERSION      # release build; PG_CONFIG=<pg_config> installs into another PG
 ```
 Add this to the cluster's `postgresql.conf` (pgrx clusters live in `~/.pgrx/data-NN`):
@@ -141,18 +141,17 @@ Tests:
 ```bash
 make test PG_VERSION=pg18     # cargo pgrx regress against ~/.pgrx/data-18; PATH does not matter here
 make test PG_VERSION=pg17
-cargo pgrx run pg18           # interactive psql on the pgrx cluster (`make run` = pg_duckdb + this, PG18)
+cargo pgrx run pg18           # interactive psql on the pgrx cluster (`make run` = ivy_duckdb + this, PG18)
 ```
 `make test` installs a **debug** build of pg_mooncake. Reinstall with `make install` before measuring performance.
 
 ### Using a locally built duckdb_mooncake
-Needed only when you change `duckdb_mooncake/`. Build it with `make duckdb_mooncake`. CRoaring ≥ 1.x must be findable by
+For a local build, run `make ivy_duckdb_mooncake` against the DuckDB sources in `ivy_duckdb`. CRoaring ≥ 1.x must be findable by
 CMake: the devcontainer uses vcpkg via `VCPKG_TOOLCHAIN_PATH`, and distro packages such as Ubuntu 24.04's
 `libroaring-dev` 0.2.66 are too old. Corrosion and nanoarrow are fetched by CMake. Then copy
-`duckdb_mooncake/build/release/extension/mooncake/mooncake.duckdb_extension` into
-`<duckdb.extension_directory>/v1.4.1/linux_amd64/` **without** a `.info` file, which makes the bootstrap INSTALL a no-op,
-and set `duckdb.allow_unsigned_extensions = true` and `duckdb.autoinstall_known_extensions = false`. Both DuckDB trees
-(`pg_duckdb/third_party/duckdb`, `duckdb_mooncake/duckdb`) must be the same version (v1.4.1).
+`ivy_duckdb_mooncake/build/release/extension/mooncake/mooncake.duckdb_extension` into
+`<duckdb.extension_directory>/<version>/linux_amd64/` **without** a `.info` file, which makes the bootstrap INSTALL a no-op,
+and set `duckdb.allow_unsigned_extensions = true` and `duckdb.autoinstall_known_extensions = false`. Get the DuckDB version with `make duckdb-version`.
 
 ## 5. Pitfalls
 

@@ -34,7 +34,7 @@ else
 CARGO := cargo
 endif
 
-.PHONY: help check-pg-config check-rust-postgres clean ivy_duckdb_mooncake format install package ivy_duckdb run test test-ivorysql offline-bundle install-duckdb-extensions
+.PHONY: help duckdb-version check-pg-config check-rust-postgres clean ivy_duckdb_mooncake format install package ivy_duckdb run test test-ivorysql offline-bundle install-duckdb-extensions
 
 help:
 	@echo "Usage: make <COMMAND> [OPTIONS]"
@@ -84,8 +84,14 @@ clean:
 
 DUCKDB_VERSION := $(shell sed -n 's/^DUCKDB_VERSION = //p' ivy_duckdb/Makefile 2>/dev/null)
 
+duckdb-version:
+	@test -n "$(DUCKDB_VERSION)"
+	@echo "$(DUCKDB_VERSION)"
+
 ivy_duckdb_mooncake:
-	@$(MAKE) -C ivy_duckdb_mooncake GEN=ninja OVERRIDE_GIT_DESCRIBE=$(DUCKDB_VERSION)
+	@test -f ivy_duckdb/third_party/duckdb/CMakeLists.txt || { echo "Initialize ivy_duckdb and its DuckDB submodule first" >&2; exit 1; }
+	@$(MAKE) -C ivy_duckdb_mooncake GEN=ninja \
+		DUCKDB_SRCDIR=../ivy_duckdb/third_party/duckdb OVERRIDE_GIT_DESCRIBE=$(DUCKDB_VERSION)
 
 format:
 	@cargo fmt
