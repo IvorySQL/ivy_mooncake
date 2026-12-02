@@ -69,8 +69,7 @@ E2E_DIR=/tmp/pg_mooncake-e2e \
   `$(dirname "$(dirname "$(cargo pgrx info pg-config pg17)")")`.
 - `DUCKDB_EXTENSION_DIR` (required) becomes `duckdb.extension_directory` of every test cluster. Put a locally built
   `mooncake.duckdb_extension` in `<dir>/<version>/linux_amd64/` (see "Using a locally built duckdb_mooncake" in
-  `AGENTS.md` and `make duckdb-version`). With an empty directory, `CREATE EXTENSION pg_mooncake` installs the community build instead, which
-  has no build record (next item), so the gate can't pass on it.
+  `AGENTS.md` and `make duckdb-version`). The gate verifies the locally built scanner against the submodule pin.
 - After building duckdb_mooncake and copying it there, run
   `scripts/e2e-build-info.sh <dir>/<version>/linux_amd64/mooncake.duckdb_extension` from the checkout that built it. It
   writes `mooncake.duckdb_extension.build-info` (the file's sha256, the duckdb_mooncake commit, whether that checkout

@@ -1,9 +1,8 @@
 # pg_mooncake architecture
 
-**Submodule pins.** `ivy_moonlink` is at `a3f14c7`, `ivy_duckdb` is at `5577e87` (DuckDB v1.4.3), and
-`ivy_duckdb_mooncake` is at `bd9e5f3`. The upstream Moonlink 0.3 release pin `37b040f9` requires porting the IvorySQL
-type mappings and recovery fixes in `ivy_moonlink`. Sections about upstream Moonlink 0.3 describe its behavior.
-Verify the corresponding behavior against the IvorySQL pins before releasing.
+**Submodule pins.** `ivy_moonlink` uses IvorySQL's Moonlink 0.3 merge `35023ae`. `ivy_duckdb`
+uses `69b9455` with DuckDB v2.0.1, and `ivy_duckdb_mooncake` uses `f0e557f`. The scanner's RPC client uses
+the Mooncake-Labs v0.3.0 release (`db0ec14`), the upstream base of the IvorySQL server.
 
 ## Processes and data flow
 

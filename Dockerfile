@@ -14,6 +14,7 @@
 #     ivorysql/ivy_mooncake:5.3-ubi8
 
 ARG IVORYSQL_BASE=registry.highgo.com/ivorysql/ivorysql:5.4-ubi8
+ARG PG_VERSION=pg18
 
 # ============================================================================
 # Stage 1: build
@@ -39,9 +40,9 @@ RUN set -eux; \
     $PKG clean all || true; \
     rm -rf /var/cache/{dnf,yum,microdnf} 2>/dev/null || true
 
-# Rust 1.91.1 + cargo-pgrx 0.16.1 (versions locked to project requirements).
+# Rust 1.96.1 + cargo-pgrx 0.19.5 (versions locked to project requirements).
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-      | sh -s -- -y --default-toolchain 1.91.1 --profile minimal
+      | sh -s -- -y --default-toolchain 1.96.1 --profile minimal
 # ccache is enabled ONLY for the DuckDB C++ build (see `make ivy_duckdb`
 # below), where the bulk of compile time lives. It is deliberately NOT put on
 # the global PATH: routing cargo's cc-rs builds through ccache breaks
@@ -52,7 +53,7 @@ ENV PATH="/root/.cargo/bin:${PATH}" \
     CCACHE_MAXSIZE="10G"
 RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/root/.cargo/git \
-    cargo install --locked cargo-pgrx@0.16.1
+    cargo install --locked cargo-pgrx@0.19.5
 
 # Locate IvorySQL pg_config. Override at build time if auto-detect fails:
 #   --build-arg IVORYSQL_PG_CONFIG=/path/to/pg_config
@@ -74,7 +75,8 @@ RUN set -eux; \
     "${P}" --version; \
     echo "${P}" > /etc/pgconfig
 
-RUN cargo pgrx init --pg18="$(cat /etc/pgconfig)"
+ARG PG_VERSION
+RUN cargo pgrx init "--${PG_VERSION}=$(cat /etc/pgconfig)"
 
 WORKDIR /ivy_mooncake
 
@@ -125,20 +127,20 @@ RUN --mount=type=cache,target=/ccache \
 # Build + package ivy_mooncake, then collect ALL runtime artifacts.
 # Bypass `make package` because its bare `cargo pgrx package` auto-picks
 # /usr/bin/pg_config (system PG 13 on UBI8). Pass IvorySQL pg_config
-# explicitly via --pg-config so packaging uses pg18 features.
+# explicitly via --pg-config and select the matching server feature.
 #
 # Packaging and artifact-collection MUST be one RUN: target/ is a BuildKit
 # cache mount (not persisted into the image layer), so a later RUN would not
 # see the package output. We copy artifacts OUT of the cache mount into the
 # real filesystem (/build_output) within this same RUN.
 # - ivy_duckdb installed files: from IvorySQL libdir/sharedir (real fs)
-# - ivy_mooncake package: from target/release/pg_mooncake-pg18/ (cache mount)
+# - ivy_mooncake package: from target/release/pg_mooncake-${PG_VERSION}/ (cache mount)
 RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/root/.cargo/git \
     --mount=type=cache,target=/ivy_mooncake/target,sharing=locked \
     set -eux; \
     PG_CONFIG="$(cat /etc/pgconfig)"; \
-    cargo pgrx package --pg-config "${PG_CONFIG}"; \
+    cargo pgrx package --pg-config "${PG_CONFIG}" --no-default-features --features "${PG_VERSION},bgworker"; \
     LIBDIR="$($PG_CONFIG --pkglibdir)"; \
     SHAREDIR="$($PG_CONFIG --sharedir)"; \
     mkdir -p /build_output/lib /build_output/share/extension; \
@@ -148,9 +150,9 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
     cp -av "${SHAREDIR}/extension/pg_duckdb.control" /build_output/share/extension/; \
     cp -av "${SHAREDIR}/extension/pg_duckdb"--*.sql  /build_output/share/extension/; \
     # ivy_mooncake artifacts (from cargo pgrx package output tree)
-    find target/release/pg_mooncake-pg18 -name 'pg_mooncake.so'         -exec cp -av {} /build_output/lib/             \; ; \
-    find target/release/pg_mooncake-pg18 -name 'pg_mooncake.control'    -exec cp -av {} /build_output/share/extension/ \; ; \
-    find target/release/pg_mooncake-pg18 -name 'pg_mooncake--*.sql'     -exec cp -av {} /build_output/share/extension/ \; ; \
+    find target/release/pg_mooncake-${PG_VERSION} -name 'pg_mooncake.so'         -exec cp -av {} /build_output/lib/             \; ; \
+    find target/release/pg_mooncake-${PG_VERSION} -name 'pg_mooncake.control'    -exec cp -av {} /build_output/share/extension/ \; ; \
+    find target/release/pg_mooncake-${PG_VERSION} -name 'pg_mooncake--*.sql'     -exec cp -av {} /build_output/share/extension/ \; ; \
     echo "---staging tree---"; \
     find /build_output -type f | sort
 

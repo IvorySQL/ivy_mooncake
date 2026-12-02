@@ -3,14 +3,10 @@ name = "pg_mooncake"
 version = "0.3.0"
 edition = "2021"
 # Keep in sync with rust-toolchain.toml; .cargo/config.toml makes Cargo resolve dependencies that build with it.
-rust-version = "1.88"
+rust-version = "1.96"
 
 [lib]
 crate-type = ["cdylib", "lib"]
-
-[[bin]]
-name = "pgrx_embed_pg_mooncake"
-path = "./src/bin/pgrx_embed.rs"
 
 [features]
 default = ["bgworker", "pg18"]
@@ -22,12 +18,13 @@ pg15 = ["pgrx/pg15"]
 pg16 = ["pgrx/pg16"]
 pg17 = ["pgrx/pg17"]
 pg18 = ["pgrx/pg18"]
+pg19 = ["pgrx/pg19"]
 
 [dependencies]
 moonlink_rpc.path = "ivy_moonlink/src/moonlink_rpc"
 moonlink_service = { path = "ivy_moonlink/src/moonlink_service", optional = true }
 native-tls = "0.2"
-pgrx = "=0.16.1"
+pgrx = "=0.19.5"
 # Pin to the same rev as ivy_moonlink/Cargo.toml so both workspaces resolve to
 # one git source. Without the rev the source string differs ("...git" vs
 # "...git?rev=..."), which makes `cargo vendor --sync` see two copies of the

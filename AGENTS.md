@@ -90,7 +90,7 @@ when your local tests (with a locally built extension) pass.
 
 | Path | Language | Role |
 |---|---|---|
-| `src/` | Rust (pgrx 0.16.1) | The extension: `mooncake.*` SQL API, `mooncake` table AM, the `moonlink` background worker |
+| `src/` | Rust (pgrx 0.19.5) | The extension: `mooncake.*` SQL API, `mooncake` table AM, the `moonlink` background worker |
 | `moonlink/` (submodule) | Rust | Ingestion engine inside the worker: CDC from a logical slot, Iceberg writer, Unix-socket RPC server |
 | `pg_duckdb/` (submodule) | C++ | Embeds DuckDB in each backend. Routes queries on `USING mooncake` tables to DuckDB |
 | `duckdb_mooncake/` (submodule) | C++ + Rust FFI | DuckDB extension `mooncake`: gets a snapshot from moonlink, then reads the parquet/puffin files directly |
@@ -121,8 +121,8 @@ pushes). Run the gate yourself before changing the worker, the RPC client or DRO
 
 ```bash
 git clone --recurse-submodules https://github.com/IvorySQL/ivy_mooncake.git && cd ivy_mooncake
-# Rust: rustup picks up rust-toolchain.toml (1.91.1, clippy, rustfmt). pgrx needs rustfmt at build time.
-cargo install --locked cargo-pgrx@0.16.1
+# Rust: rustup picks up rust-toolchain.toml (1.96.1, clippy, rustfmt). pgrx needs rustfmt at build time.
+cargo install --locked cargo-pgrx@0.19.5
 cargo pgrx init --pg17 download --pg18 download    # or --pgNN "$(which pg_config)" for an existing install
 ```
 Build and install for one PG major (repeat with `pg17`):

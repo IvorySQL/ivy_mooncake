@@ -51,7 +51,7 @@ help:
 	@echo "  clean         Remove build artifacts"
 	@echo ""
 	@echo "Options:"
-	@echo "  PG_VERSION    pg14, pg15, pg16, pg17, or pg18 (default)"
+	@echo "  PG_VERSION    pg14, pg15, pg16, pg17, pg18 (default), or pg19"
 	@echo "  OFFLINE=1     Build Rust crates from vendor/ with no network (see .cargo/config.offline.toml)"
 	@echo "  PG_CONFIG     pg_config of the PostgreSQL to build for (default: the one cargo pgrx init"
 	@echo "                registered for PG_VERSION); must be the same major as PG_VERSION"
@@ -91,7 +91,8 @@ duckdb-version:
 ivy_duckdb_mooncake:
 	@test -f ivy_duckdb/third_party/duckdb/CMakeLists.txt || { echo "Initialize ivy_duckdb and its DuckDB submodule first" >&2; exit 1; }
 	@$(MAKE) -C ivy_duckdb_mooncake GEN=ninja \
-		DUCKDB_SRCDIR=../ivy_duckdb/third_party/duckdb OVERRIDE_GIT_DESCRIBE=$(DUCKDB_VERSION)
+		DUCKDB_SRCDIR=../ivy_duckdb/third_party/duckdb OVERRIDE_GIT_DESCRIBE=$(DUCKDB_VERSION) \
+		EXT_FLAGS="-DDUCKDB_OPTIMIZATION_PROFILE=NONE $(EXT_FLAGS)"
 
 format:
 	@cargo fmt

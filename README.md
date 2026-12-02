@@ -39,11 +39,15 @@ Then, clone the repository with submodules:
 git clone --recurse-submodules https://github.com/IvorySQL/ivy_mooncake.git
 ```
 
-To build and install for Postgres versions 14-18, run:
+The build supports PostgreSQL majors 14–19. For IvorySQL 6, use the PG19 feature and the IvorySQL 6
+installation's pg_config.
+
 ```bash
-cargo pgrx init --pg18=$(which pg_config)   # Replace with your Postgres version
-make ivy_duckdb                             # Skip if ivy_duckdb is already installed
-make install PG_VERSION=pg18
+PG_CONFIG=/path/to/ivorysql6/bin/pg_config
+cargo install --locked cargo-pgrx@0.19.5
+cargo pgrx init --pg19="$PG_CONFIG"
+make ivy_duckdb PG_VERSION=pg19 PG_CONFIG="$PG_CONFIG"
+make install PG_VERSION=pg19 PG_CONFIG="$PG_CONFIG"
 ```
 
 `make install` and `make ivy_duckdb` install into the Postgres you passed to `cargo pgrx init` for that version. To
@@ -62,10 +66,21 @@ wal_level = logical
 - `pg_duckdb` must come before `pg_mooncake`. pg_mooncake works only when preloaded: otherwise `CREATE EXTENSION` and
   `LOAD` fail with `pg_mooncake must be loaded via shared_preload_libraries`. `pg_upgrade` loads extension libraries
   to check them, so the new cluster must preload `pg_duckdb,pg_mooncake` too.
-- `CREATE EXTENSION pg_mooncake` downloads DuckDB's `mooncake` extension from the DuckDB community extensions
-  repository, which is why `duckdb.allow_community_extensions` is needed.
 
-For a complete walkthrough, refer to our [Dockerfile][dockerfile-link].
+Build the Mooncake scanner against the DuckDB sources in `ivy_duckdb`. Before creating pg_mooncake, put the
+scanner in the DuckDB extension directory.
+
+```bash
+make ivy_duckdb_mooncake
+scanner_build=ivy_duckdb_mooncake/build/release
+platform=$(cat "$scanner_build/duckdb_platform_out")
+duckdb_version=$(make -s duckdb-version)
+install -D "$scanner_build/extension/mooncake/mooncake.duckdb_extension" \
+  "/path/to/duckdb_extensions/$duckdb_version/$platform/mooncake.duckdb_extension"
+```
+
+Set `duckdb.extension_directory` to that directory and enable `duckdb.allow_unsigned_extensions` for the
+locally built scanner.
 
 ## Quick Start
 
@@ -250,9 +265,11 @@ created again under the same name, which removes it. After a crash, if a mirror 
 
 ## Upgrading an IvorySQL install from 0.2.0
 
-Install the new binaries, restart IvorySQL, then run `ALTER EXTENSION pg_mooncake UPDATE TO '0.3.0';` in each
-database that uses the extension. The SQL update removes `mooncake.load_files`. The IvorySQL Moonlink dependency
-still uses its existing storage layout.
+Stop writes and call `mooncake.create_snapshot('<mirror>')` for each mirror on the old version.
+Moonlink 0.3 resumes from Iceberg and the source replication slot, so changes held only in the old Moonlink
+WAL need to be included in those snapshots. Install the new binaries, restart IvorySQL, and run
+`ALTER EXTENSION pg_mooncake UPDATE TO '0.3.0';` in each database that uses the extension. The SQL update removes
+`mooncake.load_files`.
 
 ## Coming from 0.1.x
 

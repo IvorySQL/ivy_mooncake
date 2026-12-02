@@ -31,6 +31,7 @@ pub(crate) fn init() {
     }
 }
 
+#[cfg(not(feature = "pg19"))]
 #[pg_guard]
 unsafe extern "C-unwind" fn mooncake_planner(
     parse: *mut pg_sys::Query,
@@ -42,6 +43,34 @@ unsafe extern "C-unwind" fn mooncake_planner(
     match PREV_PLANNER_HOOK {
         Some(prev) => prev(parse, query_string, cursor_options, bound_params),
         None => pg_sys::standard_planner(parse, query_string, cursor_options, bound_params),
+    }
+}
+
+#[cfg(feature = "pg19")]
+#[pg_guard]
+unsafe extern "C-unwind" fn mooncake_planner(
+    parse: *mut pg_sys::Query,
+    query_string: *const c_char,
+    cursor_options: c_int,
+    bound_params: pg_sys::ParamListInfo,
+    explain_state: *mut pg_sys::ExplainState,
+) -> *mut pg_sys::PlannedStmt {
+    reject_writes_to_mirrors(parse);
+    match PREV_PLANNER_HOOK {
+        Some(prev) => prev(
+            parse,
+            query_string,
+            cursor_options,
+            bound_params,
+            explain_state,
+        ),
+        None => pg_sys::standard_planner(
+            parse,
+            query_string,
+            cursor_options,
+            bound_params,
+            explain_state,
+        ),
     }
 }
 

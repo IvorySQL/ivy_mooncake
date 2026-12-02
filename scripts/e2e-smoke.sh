@@ -40,7 +40,7 @@
 #      CONVERGE_SECS (fence timeout, 30), GRACE_SECS (apply grace after the fence, 5),
 #      PSQL_TIMEOUT (per psql call, 60), KNOWN_BUGS, EMPTY_KNOWN_BUGS_OK (1: allow an existing known-bugs
 #      file without entries),
-#      WIRE_MOONLINK_RPC_REV and COMMUNITY_DUCKDB_MOONCAKE_REF (expected pins, see scenario build).
+#      WIRE_MOONLINK_RPC_REV (expected RPC pin, see scenario build).
 set -uo pipefail
 
 preflight() {
@@ -598,13 +598,9 @@ build_info() {
 }
 
 # ================================================================================================
-# What runs, and whether DuckDB loads a duckdb_mooncake that speaks the same wire protocol as the one
-# users install: the DuckDB community extension for DuckDB v1.4.1, built from
-# COMMUNITY_DUCKDB_MOONCAKE_REF with moonlink_rpc at WIRE_MOONLINK_RPC_REV and no version check.
-# WIRE_MOONLINK_RPC_REV is the moonlink_rpc that duckdb_mooncake's Cargo.lock pins, an older moonlink revision
-# than the moonlink submodule; the RPC wire format hasn't changed between the two.
-WIRE_MOONLINK_RPC_REV=${WIRE_MOONLINK_RPC_REV:-c1a99ef01af878a5ffa77d1019ef4833a7907410}
-COMMUNITY_DUCKDB_MOONCAKE_REF=${COMMUNITY_DUCKDB_MOONCAKE_REF:-bd9e5f3ade4ae41d5d13d9cfd4b37b09b39996ab}
+# Verify the installed scanner against its gitlink and the Moonlink 0.3 wire protocol.
+WIRE_MOONLINK_RPC_REV=${WIRE_MOONLINK_RPC_REV:-db0ec14638971c16bc121a45be83aebaae95b292}
+
 scenario_build() {
   new_cluster build || return
   local r ver="" path="" pin head lock changes rc sha info
@@ -618,8 +614,6 @@ scenario_build() {
   else result duckdb_mooncake_loaded 1 "$(echo "$r" | one_line 200)"; fi
 
   pin=$(git -C "$BUILD_SRC" ls-tree HEAD ivy_duckdb_mooncake 2>/dev/null | awk '{print $3}')
-  if [[ $pin == "$COMMUNITY_DUCKDB_MOONCAKE_REF" ]]; then result duckdb_mooncake_pin_is_community_build 0
-  else result duckdb_mooncake_pin_is_community_build 1 "pin [$pin], expected upstream extension source is $COMMUNITY_DUCKDB_MOONCAKE_REF"; fi
   # The next checks read the duckdb_mooncake checkout. An uninitialized submodule would resolve to
   # the superproject, so it is detected and the checks are skipped with a hint.
   local top; top=$(git -C "$dm" rev-parse --show-toplevel 2>/dev/null)
