@@ -8,35 +8,47 @@
 
 ## Overview
 
-**ivy_mooncake** is the IvorySQL distribution of [pg_mooncake][upstream-link], a Postgres extension that creates a columnstore mirror of your Postgres tables in [Iceberg][iceberg-link], enabling fast analytics queries with sub-second freshness:
+**ivy_mooncake** is the IvorySQL distribution of [pg_mooncake][upstream-link]. It creates columnstore mirrors of transactional tables in [Apache Iceberg][iceberg-link] for near-real-time analytics.
+
 - **Real-time ingestion** powered by [moonlink][moonlink-link] for streaming and batched INSERT/UPDATE/DELETE.
 - **Fast analytics** accelerated by [DuckDB][pgduckdb-link].
+- **Direct file queries** through [ivy_duckdb][pgduckdb-link] for external formats such as Parquet and CSV.
 - **Postgres-native** allowing you to query a columnstore table just like a regular Postgres table.
 - **Iceberg-native** making your data readily accessible by other query engines.
 
 This fork uses the IvorySQL submodules `ivy_duckdb`, `ivy_moonlink`, and `ivy_duckdb_mooncake`. The extension is installed as `pg_mooncake`. See [the pinned dependencies](docs/ARCHITECTURE.md) for the upstream changes available in this checkout.
 
-## Run with Docker (preview)
+## Run with Docker
 
-A preview image is available. It bundles IvorySQL with `pg_duckdb` and `pg_mooncake` preloaded:
+The `0.3` image for `linux/amd64` bundles IvorySQL 6.0 (PostgreSQL 19.0), `pg_duckdb` 1.2.2 (DuckDB 2.0.1),
+`pg_mooncake` 0.3.0, and the matching Mooncake scanner. Export `IVORYSQL_PASSWORD` in your shell before starting the container.
+
 ```bash
-docker run --name ivy_mooncake \
-  -e IVORYSQL_PASSWORD=password \
+docker run -d --name ivy_mooncake \
+  -e IVORYSQL_PASSWORD \
   -p 5432:5432 -p 1521:1521 \
   -v ivy_mooncake_data:/var/lib/ivorysql/data \
-  -v ivy_mooncake_warehouse:/tmp/moonlink_iceberg \
-  registry.highgo.com/mooncake/ivy_mooncake:0.1
+  -v ivy_mooncake_warehouse:/var/lib/ivorysql/mooncake \
+  registry.highgo.com/mooncake/ivy_mooncake:0.3
 ```
 
-> **Note:** `0.1` is a preview tag and may change. See [Quick Start](#quick-start) for first queries.
+Connect on port `5432` for PostgreSQL mode or `1521` for Oracle compatibility mode.
+
+```bash
+docker exec -it ivy_mooncake psql -X -p 5432 -U ivorysql -d postgres
+docker exec -it ivy_mooncake psql -X -p 1521 -U ivorysql -d postgres
+```
+
+See [Quick Start](#quick-start) to create and query an Iceberg mirror.
 
 ## Installation
 
 To build ivy_mooncake, first install [Rust][rust-install], [pgrx][pgrx-install], and [the build tools for DuckDB][duckdb-install].
 
-Then, clone the repository with submodules:
+To build the IvorySQL 6.0 port, clone the PostgreSQL 19 integration branch with its submodules:
 ```bash
-git clone --recurse-submodules https://github.com/IvorySQL/ivy_mooncake.git
+git clone --recurse-submodules --branch sync/ivorysql-pg19 https://github.com/NotHimmel/ivy_mooncake.git
+cd ivy_mooncake
 ```
 
 The build supports PostgreSQL majors 14–19. For IvorySQL 6, use the PG19 feature and the IvorySQL 6
@@ -53,8 +65,9 @@ make install PG_VERSION=pg19 PG_CONFIG="$PG_CONFIG"
 `make install` and `make ivy_duckdb` install into the Postgres you passed to `cargo pgrx init` for that version. To
 install into another one, pass its `pg_config`: `make install PG_VERSION=pg18 PG_CONFIG=/path/to/pg_config` (the major
 version must match `PG_VERSION`). If that Postgres is owned by root, install pg_mooncake with
-`cargo pgrx install --release --sudo --pg-config /path/to/pg_config` in place of `make install`, and install pg_duckdb
-with root privileges as described in [its build instructions][pgduckdb-link].
+`cargo pgrx install --release --sudo --pg-config "$PG_CONFIG" --no-default-features --features pg19,bgworker`
+for IvorySQL 6 in place of `make install`, and install pg_duckdb with root privileges as described in
+[its build instructions][pgduckdb-link].
 
 **Configure Postgres.** Add pg_mooncake to `shared_preload_libraries` in your `postgresql.conf` file and enable logical
 replication, then restart Postgres:
@@ -117,9 +130,9 @@ Finally, in the same session, query `trades_iceberg` to see that it reflects the
 ```sql
 SELECT avg(price) FROM trades_iceberg WHERE symbol = 'AMZN';
 ```
-A query on a mirror waits until moonlink has applied the session's own last commit, so the writing session always sees
-its changes. Other sessions see a change once moonlink applies it, about half a second later (longer after large
-transactions).
+A query on a mirror waits until moonlink has applied the session's own last commit, so the writing session sees
+its committed changes. Other sessions see a change after moonlink applies it. That delay depends on the transaction
+size and workload.
 
 Note: The repository is renamed to `ivy_mooncake` only at the GitHub-fork level. Inside the repo, the extension, the cdylib, and all SQL-level identifiers (`pg_mooncake` extension, `mooncake.*` schema, `USING mooncake` access method, `INSTALL mooncake FROM community`) are intentionally unchanged from upstream so SQL written against `pg_mooncake` continues to work.
 
