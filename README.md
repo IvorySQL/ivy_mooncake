@@ -45,9 +45,9 @@ See [Quick Start](#quick-start) to create and query an Iceberg mirror.
 
 To build ivy_mooncake, first install [Rust][rust-install], [pgrx][pgrx-install], and [the build tools for DuckDB][duckdb-install].
 
-To build the IvorySQL 6.0 port, clone the PostgreSQL 19 integration branch with its submodules:
+Clone the IvorySQL repository with its submodules:
 ```bash
-git clone --recurse-submodules --branch sync/ivorysql-pg19 https://github.com/NotHimmel/ivy_mooncake.git
+git clone --recurse-submodules https://github.com/IvorySQL/ivy_mooncake.git
 cd ivy_mooncake
 ```
 
