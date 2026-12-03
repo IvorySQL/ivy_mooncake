@@ -1,7 +1,7 @@
 # pg_mooncake architecture
 
-**Submodule pins.** `ivy_moonlink` uses IvorySQL's Moonlink 0.3 merge `35023ae`. `ivy_duckdb`
-uses `69b9455` with DuckDB v2.0.1, and `ivy_duckdb_mooncake` uses `f0e557f`. The scanner's RPC client uses
+**Submodule pins.** `ivy_moonlink` uses IvorySQL's Moonlink 0.3 merge `b7c7eb2`. `ivy_duckdb`
+uses `41aa01c` with DuckDB v2.0.1, and `ivy_duckdb_mooncake` uses `21be223`. The scanner's RPC client uses
 the Mooncake-Labs v0.3.0 release (`db0ec14`), the upstream base of the IvorySQL server.
 
 ## Processes and data flow
