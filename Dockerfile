@@ -190,6 +190,7 @@ COPY tests ./tests
 # Stage 2: runtime
 # ============================================================================
 FROM ${IVORYSQL_BASE}
+ARG IVORYSQL_BASE
 
 LABEL org.opencontainers.image.title="ivy_mooncake" \
       org.opencontainers.image.description="IvorySQL distribution of pg_mooncake — real-time analytics via Iceberg columnstore" \
