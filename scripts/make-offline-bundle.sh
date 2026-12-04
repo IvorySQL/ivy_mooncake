@@ -86,12 +86,9 @@ git -C "$HTTPFS_DEST" checkout --quiet --detach "$HTTPFS_TAG"
 # need .git) so the bundle carries no dangling gitlinks.
 find "$HTTPFS_DEST" -name .git -prune -exec rm -rf {} +
 
-# --- layer 5: the mooncake DuckDB extension (runtime, community-signed) ------
-# Version must match the DuckDB linked into pg_duckdb (ivy_duckdb/Makefile),
-# platform must match the target host. The community file is signed and its
-# origin is "community", so no allow_unsigned/repository changes are needed on
-# the air-gapped host -- pre-placing the file turns the runtime INSTALL into a
-# cache-hit no-op.
+# --- layer 5: the mooncake DuckDB extension (runtime) ------------------------
+# Use a locally built scanner for its native platform, or download a signed
+# community build if one is available for the requested DuckDB version.
 DUCKDB_VER="$(sed -n 's/^DUCKDB_VERSION *= *//p' ivy_duckdb/Makefile | head -1)"
 [ -n "$DUCKDB_VER" ] || die "could not parse DUCKDB_VERSION from ivy_duckdb/Makefile"
 # Which target platforms to bundle the (binary) extension for. Everything else
@@ -108,18 +105,29 @@ if [ -z "${BUNDLE_PLATFORMS:-}" ]; then
 		*) die "unsupported platform $(uname -m); set BUNDLE_PLATFORMS explicitly" ;;
 	esac
 fi
+SCANNER_BUILD=ivy_duckdb_mooncake/build/release
+SCANNER_FILE="$SCANNER_BUILD/extension/mooncake/mooncake.duckdb_extension"
+SCANNER_PLATFORM="$(cat "$SCANNER_BUILD/duckdb_platform_out" 2>/dev/null || true)"
 for platform in $BUNDLE_PLATFORMS; do
 	EXT_DEST="offline-deps/duckdb-extensions/$DUCKDB_VER/$platform"
-	EXT_URL="http://community-extensions.duckdb.org/$DUCKDB_VER/$platform/mooncake.duckdb_extension.gz"
-	log "fetching mooncake.duckdb_extension ($DUCKDB_VER/$platform) from community repo..."
 	mkdir -p "$EXT_DEST"
-	if command -v curl >/dev/null; then
-		curl -fsSL "$EXT_URL" -o "$EXT_DEST/mooncake.duckdb_extension.gz"
+	if [ "$SCANNER_PLATFORM" = "$platform" ] && [ -s "$SCANNER_FILE" ] &&
+	   grep -aFq "$DUCKDB_VER" < <(tail -c 512 "$SCANNER_FILE"); then
+		log "bundling locally built mooncake.duckdb_extension ($DUCKDB_VER/$platform)"
+		cp "$SCANNER_FILE" "$EXT_DEST/mooncake.duckdb_extension"
 	else
-		wget -q "$EXT_URL" -O "$EXT_DEST/mooncake.duckdb_extension.gz"
+		EXT_URL="https://community-extensions.duckdb.org/$DUCKDB_VER/$platform/mooncake.duckdb_extension.gz"
+		log "fetching mooncake.duckdb_extension ($DUCKDB_VER/$platform) from community repo..."
+		if command -v curl >/dev/null; then
+			curl -fsSL "$EXT_URL" -o "$EXT_DEST/mooncake.duckdb_extension.gz" ||
+				die "no community scanner for $DUCKDB_VER/$platform; build the scanner for that platform first"
+		else
+			wget -q "$EXT_URL" -O "$EXT_DEST/mooncake.duckdb_extension.gz" ||
+				die "no community scanner for $DUCKDB_VER/$platform; build the scanner for that platform first"
+		fi
+		gunzip -f "$EXT_DEST/mooncake.duckdb_extension.gz"
 	fi
-	gunzip -f "$EXT_DEST/mooncake.duckdb_extension.gz"
-	[ -s "$EXT_DEST/mooncake.duckdb_extension" ] || die "mooncake.duckdb_extension download/unpack failed for $platform"
+	[ -s "$EXT_DEST/mooncake.duckdb_extension" ] || die "missing mooncake.duckdb_extension for $platform"
 done
 DUCKDB_PLATFORM="$BUNDLE_PLATFORMS"
 
@@ -138,24 +146,24 @@ mkdir -p "$OVERLAY/ivy_duckdb/third_party/duckdb/.git"
 
 # --- manifest ---------------------------------------------------------------
 DESCRIBE="$(git describe --always --dirty 2>/dev/null || echo unknown)"
+PGRX_VERSION="$(sed -n 's/^pgrx = "=\{0,1\}\([^"]*\)".*/\1/p' Cargo.toml)"
 cat > "$OVERLAY/BUNDLE-INFO.txt" <<EOF
 ivy_mooncake offline build bundle
 =================================
 source revision : $DESCRIBE
 httpfs source   : $HTTPFS_URL @ $HTTPFS_TAG
 rustc pinned    : $(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml 2>/dev/null || echo '(see rust-toolchain.toml)')
-cargo-pgrx      : 0.16.1 (must be pre-installed on the air-gapped host)
+cargo-pgrx      : $PGRX_VERSION (must be pre-installed on the air-gapped host)
 
 Bundled build-time inputs (no network needed):
   - full source tree + recursive submodules (.git stripped; marker stubs added)
   - vendor/           : Rust crates for both workspaces (from Cargo.lock)
   - offline-deps/httpfs-src : DuckDB httpfs extension source (pinned commit)
   - offline-deps/duckdb-extensions/$DUCKDB_VER/{$DUCKDB_PLATFORM}/mooncake.duckdb_extension
-                      : signed community build; pre-place it so the runtime
-                        INSTALL becomes a zero-network cache hit
+                      : locally built or signed community scanner for the target platform
 
 Provision separately on the air-gapped host (NOT in this tarball):
-  - rustc $(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml 2>/dev/null) and cargo-pgrx 0.16.1
+  - rustc $(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml 2>/dev/null) and cargo-pgrx $PGRX_VERSION
   - system OpenSSL + curl dev packages (httpfs links system OpenSSL; do NOT enable vcpkg)
   - IvorySQL (a working pg_config)
 
@@ -170,6 +178,7 @@ Runtime setup on the air-gapped host -- postgresql.conf, then restart:
   shared_preload_libraries = 'pg_duckdb,pg_mooncake'
   wal_level = logical
   duckdb.allow_community_extensions = true
+  # For a locally built scanner, also set duckdb.allow_unsigned_extensions = true.
   duckdb.extension_directory = '<sharedir>/pg_duckdb/extensions'
       # exact path is printed by `make OFFLINE=1 install`; tying the
       # extension cache to the installation instead of a data directory
@@ -196,11 +205,22 @@ mkdir -p "$OUT_DIR"
 TAR="$OUT_DIR/ivy_mooncake-offline-${DESCRIBE}.tar"
 XFORM='s,^\./,ivy_mooncake/,'
 log "archiving working tree ..."
+# Compiled output of the packaging machine must not travel: tar preserves
+# mtimes, so a stale .o newer than its source makes the air-gapped build skip
+# the compile and feed foreign objects to the linker. On a different
+# architecture that fails outright ("incompatible target"); on the same one it
+# silently ships whatever was lying around. vendor/ is exempt because the
+# prebuilt archives some crates carry are part of the crate source.
 tar cf "$TAR" \
 	--exclude='*/.git' --exclude='./.git' \
 	--exclude='./dist' \
 	--exclude='./target' \
 	--exclude='./ivy_duckdb/third_party/duckdb/build' \
+	--exclude='./ivy_duckdb/.deps' \
+	--exclude='./ivy_duckdb/*.so' \
+	--exclude='./ivy_duckdb/src/*.o' \
+	--exclude='./ivy_duckdb/src/*/*.o' \
+	--exclude='./ivy_duckdb_mooncake/build' \
 	--transform="$XFORM" \
 	-C "$REPO_ROOT" .
 log "appending .git marker stubs ..."

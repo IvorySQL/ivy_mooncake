@@ -2,6 +2,16 @@ use core::ffi::{c_char, c_int, c_void};
 use pgrx::prelude::*;
 use std::ffi::CString;
 
+// PG19 uses unsigned option flags for inserts and takes vacuum params as const.
+#[cfg(not(feature = "pg19"))]
+type InsertOptions = c_int;
+#[cfg(feature = "pg19")]
+type InsertOptions = u32;
+#[cfg(not(feature = "pg19"))]
+type VacuumParams = *mut pg_sys::VacuumParams;
+#[cfg(feature = "pg19")]
+type VacuumParams = *const pg_sys::VacuumParams;
+
 extern "C" {
     fn RegisterDuckdbTableAm(name: *const c_char, am: *const pg_sys::TableAmRoutine) -> bool;
 }
@@ -35,10 +45,17 @@ static mut MOONCAKE_AM: pg_sys::TableAmRoutine = pg_sys::TableAmRoutine {
     tuple_delete: Some(mooncake_tuple_delete),
     tuple_update: Some(mooncake_tuple_update),
     tuple_lock: Some(mooncake_tuple_lock),
+    // Some IvorySQL releases extend TableAmRoutine with an extra Oracle
+    // row-lock callback. The field only exists in those releases' headers
+    // (probed by build.rs); None keeps the struct literal exhaustive there.
+    // Mirror tables never serve tuple locks (tuple_lock above is
+    // unimplemented!() too), so leaving the extended hook empty is fine.
+    #[cfg(pg_has_tuple_lock_ext)]
+    tuple_lock_ext: None,
     finish_bulk_insert: Some(mooncake_finish_bulk_insert),
     #[cfg(any(feature = "pg14", feature = "pg15"))]
     relation_set_new_filenode: Some(mooncake_relation_set_new_filenode),
-    #[cfg(any(feature = "pg16", feature = "pg17", feature = "pg18"))]
+    #[cfg(any(feature = "pg16", feature = "pg17", feature = "pg18", feature = "pg19"))]
     relation_set_new_filelocator: Some(mooncake_relation_set_new_filelocator),
     relation_nontransactional_truncate: Some(mooncake_relation_nontransactional_truncate),
     relation_copy_data: Some(mooncake_relation_copy_data),
@@ -171,8 +188,18 @@ extern "C-unwind" fn mooncake_parallelscan_reinitialize(
 }
 
 #[pg_guard]
+#[cfg(not(feature = "pg19"))]
 extern "C-unwind" fn mooncake_index_fetch_begin(
     _rel: pg_sys::Relation,
+) -> *mut pg_sys::IndexFetchTableData {
+    unimplemented!("mooncake_index_fetch_begin");
+}
+
+#[pg_guard]
+#[cfg(feature = "pg19")]
+extern "C-unwind" fn mooncake_index_fetch_begin(
+    _rel: pg_sys::Relation,
+    _flags: u32,
 ) -> *mut pg_sys::IndexFetchTableData {
     unimplemented!("mooncake_index_fetch_begin");
 }
@@ -247,7 +274,7 @@ extern "C-unwind" fn mooncake_tuple_insert(
     _rel: pg_sys::Relation,
     _slot: *mut pg_sys::TupleTableSlot,
     _cid: pg_sys::CommandId,
-    _options: c_int,
+    _options: InsertOptions,
     _bistate: *mut pg_sys::BulkInsertStateData,
 ) {
     unimplemented!("mooncake_tuple_insert");
@@ -258,7 +285,7 @@ extern "C-unwind" fn mooncake_tuple_insert_speculative(
     _rel: pg_sys::Relation,
     _slot: *mut pg_sys::TupleTableSlot,
     _cid: pg_sys::CommandId,
-    _options: c_int,
+    _options: InsertOptions,
     _bistate: *mut pg_sys::BulkInsertStateData,
     _spec_token: pg_sys::uint32,
 ) {
@@ -281,7 +308,7 @@ extern "C-unwind" fn mooncake_multi_insert(
     _slots: *mut *mut pg_sys::TupleTableSlot,
     _nslots: c_int,
     _cid: pg_sys::CommandId,
-    _options: c_int,
+    _options: InsertOptions,
     _bistate: *mut pg_sys::BulkInsertStateData,
 ) {
     unimplemented!("mooncake_multi_insert");
@@ -289,6 +316,7 @@ extern "C-unwind" fn mooncake_multi_insert(
 
 #[pg_guard]
 #[allow(clippy::too_many_arguments)]
+#[cfg(not(feature = "pg19"))]
 extern "C-unwind" fn mooncake_tuple_delete(
     _rel: pg_sys::Relation,
     _tid: pg_sys::ItemPointer,
@@ -298,6 +326,22 @@ extern "C-unwind" fn mooncake_tuple_delete(
     _wait: bool,
     _tmfd: *mut pg_sys::TM_FailureData,
     _changing_part: bool,
+) -> pg_sys::TM_Result::Type {
+    unimplemented!("mooncake_tuple_delete");
+}
+
+#[pg_guard]
+#[allow(clippy::too_many_arguments)]
+#[cfg(feature = "pg19")]
+extern "C-unwind" fn mooncake_tuple_delete(
+    _rel: pg_sys::Relation,
+    _tid: pg_sys::ItemPointer,
+    _cid: pg_sys::CommandId,
+    _options: u32,
+    _snapshot: pg_sys::Snapshot,
+    _crosscheck: pg_sys::Snapshot,
+    _wait: bool,
+    _tmfd: *mut pg_sys::TM_FailureData,
 ) -> pg_sys::TM_Result::Type {
     unimplemented!("mooncake_tuple_delete");
 }
@@ -340,6 +384,25 @@ extern "C-unwind" fn mooncake_tuple_update(
 
 #[pg_guard]
 #[allow(clippy::too_many_arguments)]
+#[cfg(feature = "pg19")]
+extern "C-unwind" fn mooncake_tuple_update(
+    _rel: pg_sys::Relation,
+    _otid: pg_sys::ItemPointer,
+    _slot: *mut pg_sys::TupleTableSlot,
+    _cid: pg_sys::CommandId,
+    _options: u32,
+    _snapshot: pg_sys::Snapshot,
+    _crosscheck: pg_sys::Snapshot,
+    _wait: bool,
+    _tmfd: *mut pg_sys::TM_FailureData,
+    _lockmode: *mut pg_sys::LockTupleMode::Type,
+    _update_indexes: *mut pg_sys::TU_UpdateIndexes::Type,
+) -> pg_sys::TM_Result::Type {
+    unimplemented!("mooncake_tuple_update");
+}
+
+#[pg_guard]
+#[allow(clippy::too_many_arguments)]
 extern "C-unwind" fn mooncake_tuple_lock(
     _rel: pg_sys::Relation,
     _tid: pg_sys::ItemPointer,
@@ -355,7 +418,7 @@ extern "C-unwind" fn mooncake_tuple_lock(
 }
 
 #[pg_guard]
-extern "C-unwind" fn mooncake_finish_bulk_insert(_rel: pg_sys::Relation, _options: c_int) {
+extern "C-unwind" fn mooncake_finish_bulk_insert(_rel: pg_sys::Relation, _options: InsertOptions) {
     unimplemented!("mooncake_finish_bulk_insert");
 }
 
@@ -371,7 +434,7 @@ extern "C-unwind" fn mooncake_relation_set_new_filenode(
 }
 
 #[pg_guard]
-#[cfg(any(feature = "pg16", feature = "pg17", feature = "pg18"))]
+#[cfg(any(feature = "pg16", feature = "pg17", feature = "pg18", feature = "pg19"))]
 extern "C-unwind" fn mooncake_relation_set_new_filelocator(
     _rel: pg_sys::Relation,
     _newrlocator: *const pg_sys::RelFileLocator,
@@ -394,7 +457,7 @@ extern "C-unwind" fn mooncake_relation_copy_data(
 }
 
 #[pg_guard]
-#[cfg(any(feature = "pg16", feature = "pg17", feature = "pg18"))]
+#[cfg(any(feature = "pg16", feature = "pg17", feature = "pg18", feature = "pg19"))]
 extern "C-unwind" fn mooncake_relation_copy_data(
     _rel: pg_sys::Relation,
     _newrlocator: *const pg_sys::RelFileLocator,
@@ -404,6 +467,7 @@ extern "C-unwind" fn mooncake_relation_copy_data(
 
 #[pg_guard]
 #[allow(clippy::too_many_arguments)]
+#[cfg(not(feature = "pg19"))]
 extern "C-unwind" fn mooncake_relation_copy_for_cluster(
     _old_table: pg_sys::Relation,
     _new_table: pg_sys::Relation,
@@ -420,9 +484,28 @@ extern "C-unwind" fn mooncake_relation_copy_for_cluster(
 }
 
 #[pg_guard]
+#[allow(clippy::too_many_arguments)]
+#[cfg(feature = "pg19")]
+extern "C-unwind" fn mooncake_relation_copy_for_cluster(
+    _old_table: pg_sys::Relation,
+    _new_table: pg_sys::Relation,
+    _old_index: pg_sys::Relation,
+    _use_sort: bool,
+    _oldest_xmin: pg_sys::TransactionId,
+    _snapshot: pg_sys::Snapshot,
+    _xid_cutoff: *mut pg_sys::TransactionId,
+    _multi_cutoff: *mut pg_sys::MultiXactId,
+    _num_tuples: *mut f64,
+    _tups_vacuumed: *mut f64,
+    _tups_recently_dead: *mut f64,
+) {
+    unimplemented!("mooncake_relation_copy_for_cluster");
+}
+
+#[pg_guard]
 extern "C-unwind" fn mooncake_relation_vacuum(
     _rel: pg_sys::Relation,
-    _params: *mut pg_sys::VacuumParams,
+    _params: VacuumParams,
     _bstrategy: pg_sys::BufferAccessStrategy,
 ) {
     unimplemented!("mooncake_relation_vacuum");
@@ -439,7 +522,7 @@ extern "C-unwind" fn mooncake_scan_analyze_next_block(
 }
 
 #[pg_guard]
-#[cfg(any(feature = "pg17", feature = "pg18"))]
+#[cfg(any(feature = "pg17", feature = "pg18", feature = "pg19"))]
 extern "C-unwind" fn mooncake_scan_analyze_next_block(
     _scan: pg_sys::TableScanDesc,
     _stream: *mut pg_sys::ReadStream,
@@ -448,9 +531,21 @@ extern "C-unwind" fn mooncake_scan_analyze_next_block(
 }
 
 #[pg_guard]
+#[cfg(not(feature = "pg19"))]
 extern "C-unwind" fn mooncake_scan_analyze_next_tuple(
     _scan: pg_sys::TableScanDesc,
     _oldest_xmin: pg_sys::TransactionId,
+    _liverows: *mut f64,
+    _deadrows: *mut f64,
+    _slot: *mut pg_sys::TupleTableSlot,
+) -> bool {
+    unimplemented!("mooncake_scan_analyze_next_tuple");
+}
+
+#[pg_guard]
+#[cfg(feature = "pg19")]
+extern "C-unwind" fn mooncake_scan_analyze_next_tuple(
+    _scan: pg_sys::TableScanDesc,
     _liverows: *mut f64,
     _deadrows: *mut f64,
     _slot: *mut pg_sys::TupleTableSlot,
@@ -559,7 +654,7 @@ extern "C-unwind" fn mooncake_scan_bitmap_next_tuple(
 }
 
 #[pg_guard]
-#[cfg(feature = "pg18")]
+#[cfg(any(feature = "pg18", feature = "pg19"))]
 extern "C-unwind" fn mooncake_scan_bitmap_next_tuple(
     _scan: pg_sys::TableScanDesc,
     _slot: *mut pg_sys::TupleTableSlot,
