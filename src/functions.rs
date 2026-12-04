@@ -519,7 +519,7 @@ fn list_orphan_slots() -> TableIterator<
             .collect()
     });
 
-    TableIterator::new(rows.into_iter())
+    TableIterator::new(rows)
 }
 
 /// Force-drop orphan moonlink replication slots in the current database.
@@ -633,16 +633,14 @@ fn drop_orphan_slots() -> TableIterator<
         }
 
         // Edge case: no orphan slots but publication still lingers.
-        if out.is_empty() && no_mooncake_tables {
-            if attempt_drop_publication(client) {
-                out.push((String::new(), None, true));
-            }
+        if out.is_empty() && no_mooncake_tables && attempt_drop_publication(client) {
+            out.push((String::new(), None, true));
         }
 
         out
     });
 
-    TableIterator::new(rows.into_iter())
+    TableIterator::new(rows)
 }
 
 /// Helper: drop `moonlink_pub` if present; return whether it was dropped.
