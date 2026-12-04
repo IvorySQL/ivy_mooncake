@@ -23,11 +23,15 @@ runs:
       env:
         PG: ${{ inputs.pg }}
       run: |
-        sudo apt-get update -q
-        sudo apt-get install -y -q postgresql-common
+        # Prefer the Ubuntu HTTPS mirrors over the runner's intermittent Azure mirror.
+        if [ -f /etc/apt/apt-mirrors.txt ]; then
+          sudo sed -i -E '/^http:\/\/azure\.archive\.ubuntu\.com\/ubuntu\/?[[:space:]]/s/priority:1$/priority:4/' /etc/apt/apt-mirrors.txt
+        fi
+        sudo timeout -k 30s 10m apt-get update -q
+        sudo timeout -k 30s 10m apt-get install -y -q postgresql-common
         echo 'create_main_cluster = false' | sudo tee -a /etc/postgresql-common/createcluster.conf > /dev/null
-        sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-        sudo apt-get install -y -q build-essential cmake ninja-build pkg-config clang libclang-dev \
+        sudo timeout -k 30s 10m /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+        sudo timeout -k 30s 10m apt-get install -y -q build-essential cmake ninja-build pkg-config clang libclang-dev \
           libssl-dev libcurl4-openssl-dev liblz4-dev "postgresql-$PG" "postgresql-server-dev-$PG"
         pg_bin=/usr/lib/postgresql/$PG/bin
         # This PostgreSQL's tools come first on PATH, for the steps that call them directly. make install and make
