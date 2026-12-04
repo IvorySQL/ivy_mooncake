@@ -85,23 +85,26 @@ jobs:
             -e IVORYSQL_PASSWORD=password \
             ivy_mooncake:test
           for i in $(seq 1 60); do
-            docker exec test pg_isready -U ivorysql -d postgres 2>/dev/null && { echo "ready in ${i}s"; break; }
+            docker exec test pg_isready -h 127.0.0.1 -U ivorysql -d postgres 2>/dev/null && { echo "ready in ${i}s"; break; }
             sleep 1
           done
+          docker exec test pg_isready -h 127.0.0.1 -U ivorysql -d postgres
 
       - name: Verify CREATE EXTENSION pg_mooncake CASCADE
         run: |
-          docker exec test psql -U ivorysql -d postgres -c "
+          docker exec test psql -U ivorysql -d postgres -v ON_ERROR_STOP=1 -c "
             CREATE EXTENSION pg_mooncake CASCADE;
             SELECT extname, extversion FROM pg_extension WHERE extname IN ('pg_duckdb','pg_mooncake');
           "
 
       - name: Verify mooncake.create_table E2E
         run: |
-          docker exec test psql -U ivorysql -d postgres <<'SQL'
+          result=$(docker exec -i test psql -X -qAt -U ivorysql -d postgres -v ON_ERROR_STOP=1 <<'SQL'
             CREATE TABLE t (id int PRIMARY KEY, v text);
             ALTER TABLE t REPLICA IDENTITY FULL;
             INSERT INTO t VALUES (1,'a'),(2,'b');
             CALL mooncake.create_table('t_mirror', 't');
             SELECT count(*) FROM t_mirror;
           SQL
+          )
+          test "$result" = 2

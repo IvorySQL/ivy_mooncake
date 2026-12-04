@@ -81,7 +81,7 @@ RUN cargo pgrx init "--${PG_VERSION}=$(cat /etc/pgconfig)"
 WORKDIR /ivy_mooncake
 
 # Copy manifest + 3 submodules + sources.
-COPY Cargo.toml Cargo.lock Makefile pg_mooncake.control rust-toolchain.toml ./
+COPY Cargo.toml Cargo.lock Makefile build.rs pg_mooncake.control rust-toolchain.toml ./
 COPY .cargo/config.toml ./.cargo/config.toml
 COPY ivy_moonlink        ./ivy_moonlink
 COPY ivy_duckdb          ./ivy_duckdb
@@ -114,14 +114,38 @@ RUN set -eux; \
             echo "Run on host first:  git submodule update --init --recursive" >&2; \
             exit 1)
 
+# Scope the pinned httpfs C++ warning to C++ sources. DuckDB also generates
+# a C source in this target, and UBI8's GCC 8 rejects the warning flag in C.
+RUN set -eux; \
+    httpfs_config=ivy_duckdb/third_party/pg_duckdb_extensions.cmake; \
+    httpfs_url="$(awk '/duckdb_extension_load\(httpfs/{f=1} f&&/GIT_URL/{print $2; f=0}' "$httpfs_config")"; \
+    httpfs_commit="$(awk '/duckdb_extension_load\(httpfs/{f=1} f&&/GIT_TAG/{print $2; f=0}' "$httpfs_config")"; \
+    test -n "$httpfs_url" && test -n "$httpfs_commit"; \
+    git init -q /ivy_mooncake/httpfs-src; \
+    git -C httpfs-src fetch -q --depth 1 "$httpfs_url" "$httpfs_commit"; \
+    git -C httpfs-src checkout -q --detach FETCH_HEAD; \
+    sed -i 's/add_compile_options(-Wpessimizing-move)/add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wpessimizing-move>)/' httpfs-src/CMakeLists.txt
+
 # Build + install ivy_duckdb to IvorySQL libdir/sharedir.
 # GEN=ninja if available; else fall back to default make generator.
+# Build the pinned scanner in the same DuckDB build so it matches the runtime ABI.
 RUN --mount=type=cache,target=/ccache \
+    --mount=type=cache,target=/root/.cargo/registry \
+    --mount=type=cache,target=/root/.cargo/git \
     set -eux; \
     export PATH="/usr/lib64/ccache:${PATH}"; \
     PG_CONFIG="$(cat /etc/pgconfig)"; \
     GEN="$(command -v ninja >/dev/null 2>&1 && echo ninja || echo '')"; \
-    PG_CONFIG="${PG_CONFIG}" GEN="${GEN}" make ivy_duckdb; \
+    printf '\ninclude("/ivy_mooncake/ivy_duckdb_mooncake/extension_config.cmake")\n' \
+        >> ivy_duckdb/third_party/pg_duckdb_extensions.cmake; \
+    DUCKDB_HTTPFS_DIRECTORY=/ivy_mooncake/httpfs-src \
+        make ivy_duckdb PG_VERSION="${PG_VERSION}" PG_CONFIG="${PG_CONFIG}" GEN="${GEN}"; \
+    DUCKDB_BUILD=ivy_duckdb/third_party/duckdb/build/release; \
+    SCANNER_PATH="pg_duckdb/extensions/$(make -s duckdb-version)/$(cat "$DUCKDB_BUILD/duckdb_platform_out")"; \
+    install -D -m 644 "$DUCKDB_BUILD/extension/mooncake/mooncake.duckdb_extension" \
+        "$("$PG_CONFIG" --sharedir)/$SCANNER_PATH/mooncake.duckdb_extension"; \
+    install -D -m 644 "$DUCKDB_BUILD/extension/mooncake/mooncake.duckdb_extension" \
+        "/build_output/share/$SCANNER_PATH/mooncake.duckdb_extension"; \
     ccache -s 2>/dev/null || true
 
 # Build + package ivy_mooncake, then collect ALL runtime artifacts.
@@ -190,10 +214,12 @@ RUN set -eux; \
     test -d "${SHAREDIR}/extension" || (echo "ERROR: ${SHAREDIR}/extension missing" >&2; exit 1); \
     cp -av /build_output/lib/*.so                   "${LIBDIR}/"; \
     cp -av /build_output/share/extension/*          "${SHAREDIR}/extension/"; \
+    cp -a /build_output/share/pg_duckdb              "${SHAREDIR}/"; \
     rm -rf /build_output; \
     # Append required PG configuration so initdb / restart picks it up.
     SAMPLE="${SHAREDIR}/postgresql.conf.sample"; \
     test -f "${SAMPLE}" || (echo "ERROR: ${SAMPLE} missing" >&2; exit 1); \
+    printf "\nduckdb.extension_directory = '%s/pg_duckdb/extensions'\n" "$SHAREDIR" >> "$SAMPLE"; \
     cat >> "${SAMPLE}" <<'EOF'
 
 # ---- ivy_mooncake configuration (added by Dockerfile) ----
@@ -202,6 +228,8 @@ RUN set -eux; \
 shared_preload_libraries = 'liboracle_parser,ivorysql_ora,pg_duckdb,pg_mooncake'
 wal_level = logical
 duckdb.allow_community_extensions = true
+duckdb.allow_unsigned_extensions = true
+duckdb.autoinstall_known_extensions = false
 mooncake.data_directory = '/var/lib/ivorysql/mooncake'
 EOF
 

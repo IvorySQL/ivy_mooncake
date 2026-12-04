@@ -68,19 +68,11 @@ jobs:
               # (tester) and have it drive cargo pgrx regress.
               useradd -m -u 2000 -s /bin/bash tester
 
-              # Share /root/.cargo and /root/.rustup with tester via chmod
-              # rather than cp -a / chown -R: on overlayfs chown forces a
-              # copy_up of every file (~1GB doubling), and a full chown of
-              # the build tree wastes minutes + GBs. chmod only flips
-              # metadata bits.
+              # Reuse the installed toolchain. Cargo and pgrx need their own
+              # writable caches when the regression runs as tester.
               chmod o+rx /root
-              chmod -R o+rX /root/.cargo /root/.rustup
-
-              # target/ from the image build is root-owned + stale once
-              # cargo recompiles with different feature flags during regress,
-              # so wipe it instead of chown-recursing.
-              rm -rf /ivy_mooncake/target
-              chown -R tester:tester /ivy_mooncake
+              chmod -R o+rX /root/.cargo/bin /root/.rustup
+              chown -R tester:tester /ivy_mooncake/tests
 
               # /out is a host-mounted volume owned by the host user; tester
               # would otherwise lack write perms.
@@ -93,9 +85,8 @@ jobs:
 
               su - tester -c "
                 set -eux
-                # Share the root-owned cargo/rustup caches in place; per-user
-                # pgrx state still goes under tester home.
-                export CARGO_HOME=/root/.cargo
+                export CARGO_HOME=/home/tester/.cargo
+                export CARGO_TARGET_DIR=/home/tester/target
                 export RUSTUP_HOME=/root/.rustup
                 export PGRX_HOME=/home/tester/.pgrx
                 export PATH=/root/.cargo/bin:\$PATH
@@ -109,6 +100,9 @@ jobs:
                   --postgresql-conf \"shared_preload_libraries=liboracle_parser,ivorysql_ora,pg_duckdb,pg_mooncake\" \
                   --postgresql-conf \"wal_level=logical\" \
                   --postgresql-conf \"duckdb.allow_community_extensions=true\" \
+                  --postgresql-conf \"duckdb.allow_unsigned_extensions=true\" \
+                  --postgresql-conf \"duckdb.autoinstall_known_extensions=false\" \
+                  --postgresql-conf \"duckdb.extension_directory=$SHAREDIR/pg_duckdb/extensions\" \
                   2>&1 | tee /out/regress.log
               "
             '
