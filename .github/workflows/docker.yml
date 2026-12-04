@@ -90,12 +90,12 @@ jobs:
           done
           docker exec test pg_isready -h 127.0.0.1 -U ivorysql -d postgres
 
-      - name: Verify CREATE EXTENSION pg_mooncake CASCADE
+      - name: Verify pg_mooncake and httpfs load
         run: |
           docker exec test psql -U ivorysql -d postgres -v ON_ERROR_STOP=1 -c "
             CREATE EXTENSION pg_mooncake CASCADE;
             SELECT extname, extversion FROM pg_extension WHERE extname IN ('pg_duckdb','pg_mooncake');
-          "
+          " -c "SELECT duckdb.raw_query('LOAD httpfs');"
 
       - name: Verify mooncake.create_table E2E
         run: |

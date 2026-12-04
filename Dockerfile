@@ -27,11 +27,11 @@ USER 0
 RUN set -eux; \
     PKG=$(command -v dnf || command -v microdnf || command -v yum); \
     $PKG install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
-        ca-certificates curl git which findutils \
+        ca-certificates curl gzip tar git which findutils \
         gcc gcc-c++ make cmake pkgconfig \
         openssl-devel readline-devel zlib-devel \
         lz4-devel libxml2-devel libpq-devel \
-        libcurl-devel \
+        gnutls-devel \
         clang clang-devel llvm-libs \
         ccache \
         ; \
@@ -39,6 +39,26 @@ RUN set -eux; \
     $PKG install -y --enablerepo='*' ninja-build 2>/dev/null || true; \
     $PKG clean all || true; \
     rm -rf /var/cache/{dnf,yum,microdnf} 2>/dev/null || true
+
+# DuckDB 2.0's httpfs needs URL and TLS APIs newer than UBI8's libcurl 7.61.
+# Link a private libcurl against UBI8's GnuTLS for httpfs.
+RUN set -eux; \
+    curl -fsSL --retry 4 --connect-timeout 15 --max-time 180 \
+        https://curl.se/download/curl-8.23.0.tar.gz -o /tmp/curl.tar.gz; \
+    echo 'e3de77cfa6367083c776a26647fc9f633b538c06c3baa73d931a252ac8f72b49  /tmp/curl.tar.gz' | sha256sum -c -; \
+    mkdir /tmp/curl-src; \
+    tar -xzf /tmp/curl.tar.gz --strip-components=1 -C /tmp/curl-src; \
+    cmake -S /tmp/curl-src -B /tmp/curl-build \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/ivy-httpfs-curl \
+        -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+        -DBUILD_SHARED_LIBS=OFF -DBUILD_CURL_EXE=OFF -DBUILD_TESTING=OFF \
+        -DBUILD_LIBCURL_DOCS=OFF -DBUILD_MISC_DOCS=OFF -DHTTP_ONLY=ON \
+        -DCURL_USE_OPENSSL=OFF -DCURL_USE_GNUTLS=ON -DCURL_USE_LIBPSL=OFF \
+        -DCURL_BROTLI=OFF; \
+    cmake --build /tmp/curl-build --parallel "$(nproc)"; \
+    cmake --install /tmp/curl-build; \
+    install -D -m 644 /tmp/curl-src/COPYING /build_output/licenses/curl.txt; \
+    rm -rf /tmp/curl.tar.gz /tmp/curl-src /tmp/curl-build
 
 # Rust 1.96.1 + cargo-pgrx 0.19.5 (versions locked to project requirements).
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
@@ -139,6 +159,12 @@ diff --git a/CMakeLists.txt b/CMakeLists.txt
 +    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-Wpessimizing-move>")
 +  endif()
  endif()
+@@ -28,4 +32,4 @@
+   find_package(OpenSSL REQUIRED)
+-  find_package(CURL REQUIRED)
++  find_package(CURL 8 CONFIG REQUIRED)
+   include_directories(${OPENSSL_INCLUDE_DIR})
+   include_directories(${CURL_INCLUDE_DIRS})
 PATCH_HTTPFS
 BUILD_HTTPFS_SOURCE
 
@@ -154,14 +180,16 @@ RUN --mount=type=cache,target=/ccache \
     GEN="$(command -v ninja >/dev/null 2>&1 && echo ninja || echo '')"; \
     printf '\ninclude("/ivy_mooncake/ivy_duckdb_mooncake/extension_config.cmake")\n' \
         >> ivy_duckdb/third_party/pg_duckdb_extensions.cmake; \
-    DUCKDB_HTTPFS_DIRECTORY=/ivy_mooncake/httpfs-src \
+    CMAKE_PREFIX_PATH=/opt/ivy-httpfs-curl DUCKDB_HTTPFS_DIRECTORY=/ivy_mooncake/httpfs-src \
         make ivy_duckdb PG_VERSION="${PG_VERSION}" PG_CONFIG="${PG_CONFIG}" GEN="${GEN}"; \
     DUCKDB_BUILD=ivy_duckdb/third_party/duckdb/build/release; \
-    SCANNER_PATH="pg_duckdb/extensions/$(make -s duckdb-version)/$(cat "$DUCKDB_BUILD/duckdb_platform_out")"; \
-    install -D -m 644 "$DUCKDB_BUILD/extension/mooncake/mooncake.duckdb_extension" \
-        "$("$PG_CONFIG" --sharedir)/$SCANNER_PATH/mooncake.duckdb_extension"; \
-    install -D -m 644 "$DUCKDB_BUILD/extension/mooncake/mooncake.duckdb_extension" \
-        "/build_output/share/$SCANNER_PATH/mooncake.duckdb_extension"; \
+    EXTENSION_PATH="pg_duckdb/extensions/$(make -s duckdb-version)/$(cat "$DUCKDB_BUILD/duckdb_platform_out")"; \
+    EXTENSION_DIR="$("$PG_CONFIG" --sharedir)/$EXTENSION_PATH"; \
+    for extension in mooncake httpfs; do \
+        filename="$extension.duckdb_extension"; \
+        install -D -m 644 "$DUCKDB_BUILD/extension/$extension/$filename" "$EXTENSION_DIR/$filename"; \
+        install -D -m 644 "$EXTENSION_DIR/$filename" "/build_output/share/$EXTENSION_PATH/$filename"; \
+    done; \
     ccache -s 2>/dev/null || true
 
 # Build + package ivy_mooncake, then collect ALL runtime artifacts.
@@ -232,6 +260,7 @@ RUN set -eux; \
     cp -av /build_output/lib/*.so                   "${LIBDIR}/"; \
     cp -av /build_output/share/extension/*          "${SHAREDIR}/extension/"; \
     cp -a /build_output/share/pg_duckdb              "${SHAREDIR}/"; \
+    install -D -m 644 /build_output/licenses/curl.txt /usr/share/licenses/ivy_mooncake/curl.txt; \
     rm -rf /build_output; \
     # Append required PG configuration so initdb / restart picks it up.
     SAMPLE="${SHAREDIR}/postgresql.conf.sample"; \
