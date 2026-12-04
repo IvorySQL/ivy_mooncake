@@ -114,17 +114,33 @@ RUN set -eux; \
             echo "Run on host first:  git submodule update --init --recursive" >&2; \
             exit 1)
 
-# Scope the pinned httpfs C++ warning to C++ sources. DuckDB also generates
-# a C source in this target, and UBI8's GCC 8 rejects the warning flag in C.
-RUN set -eux; \
-    httpfs_config=ivy_duckdb/third_party/pg_duckdb_extensions.cmake; \
-    httpfs_url="$(awk '/duckdb_extension_load\(httpfs/{f=1} f&&/GIT_URL/{print $2; f=0}' "$httpfs_config")"; \
-    httpfs_commit="$(awk '/duckdb_extension_load\(httpfs/{f=1} f&&/GIT_TAG/{print $2; f=0}' "$httpfs_config")"; \
-    test -n "$httpfs_url" && test -n "$httpfs_commit"; \
-    git init -q /ivy_mooncake/httpfs-src; \
-    git -C httpfs-src fetch -q --depth 1 "$httpfs_url" "$httpfs_commit"; \
-    git -C httpfs-src checkout -q --detach FETCH_HEAD; \
-    sed -i 's/add_compile_options(-Wpessimizing-move)/add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wpessimizing-move>)/' httpfs-src/CMakeLists.txt
+# Enable the pinned httpfs warning only for C++ compilers that support it.
+# DuckDB also generates a C source in this target.
+RUN <<'BUILD_HTTPFS_SOURCE'
+set -eux
+httpfs_config=ivy_duckdb/third_party/pg_duckdb_extensions.cmake
+httpfs_url="$(awk '/duckdb_extension_load\(httpfs/{f=1} f&&/GIT_URL/{print $2; f=0}' "$httpfs_config")"
+httpfs_commit="$(awk '/duckdb_extension_load\(httpfs/{f=1} f&&/GIT_TAG/{print $2; f=0}' "$httpfs_config")"
+test -n "$httpfs_url"
+test -n "$httpfs_commit"
+git init -q httpfs-src
+git -C httpfs-src fetch -q --depth 1 "$httpfs_url" "$httpfs_commit"
+git -C httpfs-src checkout -q --detach FETCH_HEAD
+git -C httpfs-src apply - <<'PATCH_HTTPFS'
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -7,3 +7,7 @@
+ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+-  add_compile_options(-Wpessimizing-move)
++  include(CheckCXXCompilerFlag)
++  check_cxx_compiler_flag("-Wpessimizing-move" HTTPFS_HAS_WPESSIMIZING_MOVE)
++  if(HTTPFS_HAS_WPESSIMIZING_MOVE)
++    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-Wpessimizing-move>")
++  endif()
+ endif()
+PATCH_HTTPFS
+BUILD_HTTPFS_SOURCE
 
 # Build + install ivy_duckdb to IvorySQL libdir/sharedir.
 # GEN=ninja if available; else fall back to default make generator.
